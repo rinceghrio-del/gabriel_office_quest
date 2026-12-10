@@ -5,6 +5,7 @@ extends Node3D
 const TALK_RANGE := 4.0
 const SKIN_DEFAULT := Color(0.88, 0.7, 0.55)
 const HEAD_Y := 1.82
+const LIE_ARM_X := 1.15
 
 var npc_id := "staff"
 var display_name := "Staff"
@@ -22,9 +23,14 @@ var has_glasses := false
 var has_cap := false
 var has_tie := false
 var build_scale := 1.0
+var pose := "stand"
+var holding := "none"
+var has_belly := false
 
 var player: Node3D = null
 var base_yaw := 0.0
+var base_model_y := 0.0
+var icon_base := Vector3(0, 2.62, 0)
 var talk_count := 0
 var is_talking := false
 
@@ -52,6 +58,9 @@ func setup(def: Dictionary, p_room: String, p_floor: int, p_player: Node3D, pos:
 	has_cap = def.get("cap", false)
 	has_tie = def.get("tie", false)
 	build_scale = def.get("scale", 1.0)
+	pose = def.get("pose", "stand")
+	holding = def.get("holding", "none")
+	has_belly = def.get("belly", false)
 	room_id = p_room
 	floor_index = p_floor
 	player = p_player
@@ -64,11 +73,17 @@ func setup(def: Dictionary, p_room: String, p_floor: int, p_player: Node3D, pos:
 func _ready() -> void:
 	var body := StaticBody3D.new()
 	var cs := CollisionShape3D.new()
-	var cap := CapsuleShape3D.new()
-	cap.radius = 0.36
-	cap.height = 1.7
-	cs.shape = cap
-	cs.position.y = 0.85
+	if pose == "lie":
+		var box := BoxShape3D.new()
+		box.size = Vector3(2.0, 0.55, 0.95)
+		cs.shape = box
+		cs.position = Vector3(0.9, 0.28, 0)
+	else:
+		var cap := CapsuleShape3D.new()
+		cap.radius = 0.36
+		cap.height = 1.7
+		cs.shape = cap
+		cs.position.y = 0.85
 	body.add_child(cs)
 	add_child(body)
 
@@ -82,9 +97,12 @@ func _ready() -> void:
 	tag.modulate = accent
 	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	tag.no_depth_test = false
-	tag.position.y = 2.2
+	if pose == "lie":
+		tag.position = Vector3(0.7, 1.35, 0)
+	else:
+		tag.position.y = 2.2
 	tag.visibility_range_end = 15.0
-	model.add_child(tag)
+	add_child(tag)
 
 	chat_icon = Label3D.new()
 	chat_icon.text = "..."
@@ -94,9 +112,10 @@ func _ready() -> void:
 	chat_icon.modulate = Color(1, 1, 1, 0.95)
 	chat_icon.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	chat_icon.no_depth_test = true
-	chat_icon.position.y = 2.62
+	icon_base = Vector3(0.7, 1.75, 0) if pose == "lie" else Vector3(0, 2.62, 0)
+	chat_icon.position = icon_base
 	chat_icon.visible = false
-	model.add_child(chat_icon)
+	add_child(chat_icon)
 
 
 # ------------------------------------------------------------------ mesh helpers
@@ -188,7 +207,12 @@ func _cyl(parent: Node3D, pos: Vector3, top_r: float, bot_r: float, height: floa
 # ------------------------------------------------------------------ body
 func _build_character() -> void:
 	model = Node3D.new()
-	model.rotation.y = base_yaw
+	if pose == "lie":
+		base_model_y = 0.27
+		model.rotation = Vector3(PI * 0.5, PI * 0.5, 0.0)
+		model.position.y = base_model_y
+	else:
+		model.rotation.y = base_yaw
 	model.scale = Vector3.ONE * build_scale
 	add_child(model)
 
@@ -268,8 +292,29 @@ func _build_character() -> void:
 	if has_skirt:
 		_cyl(model, Vector3(0, 0.94, 0), 0.29, 0.42, 0.48, pants)
 
+	# malaking tiyan (si Elvis)
+	if has_belly:
+		_sphere(model, Vector3(0, 1.17, -0.25), 0.36, 0.55, skin)
+		_sphere(model, Vector3(0, 1.06, -0.585), 0.035, 0.05, skin.darkened(0.28))
+
 	arm_l = _build_arm(-1.0)
 	arm_r = _build_arm(1.0)
+
+	match holding:
+		"glass":
+			_cyl(arm_r, Vector3(0.02, -0.74, -0.07), 0.045, 0.04, 0.14, Color(0.94, 0.84, 0.5))
+			_cyl(arm_r, Vector3(0.02, -0.7, -0.07), 0.035, 0.03, 0.06, Color(0.72, 0.45, 0.15))
+		"rooster":
+			_build_rooster(model)
+		"phone":
+			_build_phone(arm_r)
+
+	if pose == "lie":
+		arm_l.rotation.z = -0.35
+		arm_r.rotation.z = 0.35
+		arm_r.rotation.x = LIE_ARM_X
+		if holding == "phone":
+			arm_r.rotation.z = 0.15
 
 
 func _st_box_cap_brim() -> void:
@@ -290,28 +335,83 @@ func _build_arm(side: float) -> Node3D:
 	return pivot
 
 
+func _build_rooster(parent: Node3D) -> void:
+	var b := Vector3(0.45, 0.0, -0.03)
+	var st := _new_tool()
+	# binti at paa
+	_st_box(st, b + Vector3(-0.07, 0.12, 0), Vector3(0.035, 0.24, 0.035), Color(0.85, 0.68, 0.2))
+	_st_box(st, b + Vector3(0.07, 0.12, 0), Vector3(0.035, 0.24, 0.035), Color(0.85, 0.68, 0.2))
+	_st_box(st, b + Vector3(-0.07, 0.02, -0.03), Vector3(0.09, 0.04, 0.12), Color(0.85, 0.68, 0.2))
+	_st_box(st, b + Vector3(0.07, 0.02, -0.03), Vector3(0.09, 0.04, 0.12), Color(0.85, 0.68, 0.2))
+	# buntot
+	_st_box(st, b + Vector3(0, 0.5, 0.16), Vector3(0.07, 0.32, 0.05), Color(0.15, 0.35, 0.2))
+	_st_box(st, b + Vector3(-0.07, 0.45, 0.18), Vector3(0.06, 0.26, 0.04), Color(0.1, 0.22, 0.3))
+	_st_box(st, b + Vector3(0.07, 0.46, 0.18), Vector3(0.06, 0.26, 0.04), Color(0.25, 0.15, 0.1))
+	# palong, tuka, wattle
+	_st_box(st, b + Vector3(0, 0.8, -0.06), Vector3(0.06, 0.12, 0.14), Color(0.75, 0.1, 0.1))
+	_st_box(st, b + Vector3(0, 0.66, -0.2), Vector3(0.06, 0.045, 0.12), Color(0.95, 0.75, 0.2))
+	_st_box(st, b + Vector3(0, 0.58, -0.2), Vector3(0.045, 0.08, 0.045), Color(0.7, 0.08, 0.08))
+	_commit(st, parent)
+	_sphere(parent, b + Vector3(0, 0.34, 0), 0.18, 0.32, Color(0.55, 0.22, 0.15))
+	_sphere(parent, b + Vector3(0, 0.52, -0.05), 0.13, 0.26, Color(0.8, 0.4, 0.15))
+	_sphere(parent, b + Vector3(0, 0.67, -0.08), 0.1, 0.18, Color(0.65, 0.3, 0.16))
+	_sphere(parent, b + Vector3(-0.07, 0.69, -0.14), 0.02, 0.035, Color(0.05, 0.05, 0.05))
+	_sphere(parent, b + Vector3(0.07, 0.69, -0.14), 0.02, 0.035, Color(0.05, 0.05, 0.05))
+
+
+func _build_phone(parent: Node3D) -> void:
+	var hand := Node3D.new()
+	hand.position = Vector3(0.02, -0.72, -0.06)
+	# kanselahin ang pagkakabaluktot ng braso para flat ang cellphone
+	hand.rotation = Vector3(-LIE_ARM_X, 0.0, -0.15)
+	parent.add_child(hand)
+
+	var body_mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.2, 0.42, 0.03)
+	body_mi.mesh = bm
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.06, 0.06, 0.08)
+	body_mi.material_override = m
+	hand.add_child(body_mi)
+
+	var screen := MeshInstance3D.new()
+	var sm := BoxMesh.new()
+	sm.size = Vector3(0.17, 0.37, 0.006)
+	screen.mesh = sm
+	var smat := StandardMaterial3D.new()
+	smat.albedo_color = Color(0.55, 0.85, 1.0)
+	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	screen.material_override = smat
+	screen.position = Vector3(0, 0, -0.019)
+	hand.add_child(screen)
+
+
 # ------------------------------------------------------------------ idle
 func _process(delta: float) -> void:
 	t += delta
 	if model == null:
 		return
 	var breathe := sin(t * 1.7 + phase) * 0.012
-	model.position.y = breathe
-
-	if arm_l != null:
-		arm_l.rotation.z = -0.05 - sin(t * 1.3 + phase) * 0.02
-		arm_r.rotation.z = 0.05 + sin(t * 1.3 + phase) * 0.02
+	if pose == "lie":
+		model.position.y = base_model_y + breathe * 0.4
+	else:
+		model.position.y = breathe
+		if arm_l != null:
+			arm_l.rotation.z = -0.05 - sin(t * 1.3 + phase) * 0.02
+			arm_r.rotation.z = 0.05 + sin(t * 1.3 + phase) * 0.02
 
 	var dist := 999.0
 	if player != null and is_instance_valid(player):
 		var d := player.global_position - global_position
 		dist = Vector2(d.x, d.z).length()
-		if dist < TALK_RANGE and absf(d.y) < 2.0:
-			var target := atan2(-d.x, -d.z)
-			model.rotation.y = lerp_angle(model.rotation.y, target, clampf(delta * 6.0, 0.0, 1.0))
-		else:
-			model.rotation.y = lerp_angle(model.rotation.y, base_yaw, clampf(delta * 2.0, 0.0, 1.0))
+		if pose != "lie":
+			if dist < TALK_RANGE and absf(d.y) < 2.0:
+				var target := atan2(-d.x, -d.z)
+				model.rotation.y = lerp_angle(model.rotation.y, target, clampf(delta * 6.0, 0.0, 1.0))
+			else:
+				model.rotation.y = lerp_angle(model.rotation.y, base_yaw, clampf(delta * 2.0, 0.0, 1.0))
 
 	if chat_icon != null:
 		chat_icon.visible = dist < 2.8 and not is_talking
-		chat_icon.position.y = 2.62 + sin(t * 2.2 + phase) * 0.05
+		chat_icon.position = icon_base + Vector3(0, sin(t * 2.2 + phase) * 0.05, 0)

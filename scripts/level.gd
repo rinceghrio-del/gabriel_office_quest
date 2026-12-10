@@ -70,6 +70,7 @@ var dialogue_open := false
 var active_npc = null
 var talked_rooms := {}
 var rooms_done := {}
+var room_cast_size := {}
 
 
 func setup(idx: int, d: Dictionary, total: int) -> void:
@@ -214,10 +215,9 @@ func _define_rooms() -> void:
 	_room("cr1", "CR (Ground Floor)", 0, 16, 2, 8, 12, Color(0.8, 0.9, 0.93))
 	# 2nd floor
 	_room("hall_up", "Pasilyo (2F)", 1, -24, 2, 48, 4, Color(0.72, 0.68, 0.6))
-	_room("bed1", "Kwarto 1", 1, -24, -14, 12, 16, Color(0.55, 0.62, 0.78))
-	_room("bed2", "Kwarto 2", 1, -12, -14, 12, 16, Color(0.78, 0.6, 0.6))
-	_room("bed3", "Kwarto 3", 1, 0, -14, 12, 16, Color(0.6, 0.76, 0.6))
-	_room("bed4", "Kwarto 4", 1, 12, -14, 12, 16, Color(0.78, 0.74, 0.55))
+	_room("bed1", "Kwarto 1", 1, -24, -14, 16, 16, Color(0.55, 0.62, 0.78))
+	_room("bed2", "Kwarto 2", 1, -8, -14, 16, 16, Color(0.78, 0.6, 0.6))
+	_room("bed3", "Kwarto 3", 1, 8, -14, 16, 16, Color(0.6, 0.76, 0.6))
 	_room("cr2", "CR (2nd Floor)", 1, -24, 6, 12, 8, Color(0.8, 0.9, 0.93))
 
 
@@ -308,10 +308,9 @@ func _build_shell() -> void:
 	_wall_x(1, -14, -24, 24)
 	_wall_z(1, -24, -14, 14)
 	_wall_z(1, 24, -14, 6)
-	_wall_x(1, 2, -24, 24, [-18.0, -6.0, 6.0, 18.0])
-	_wall_z(1, -12, -14, 2)
-	_wall_z(1, 0, -14, 2)
-	_wall_z(1, 12, -14, 2)
+	_wall_x(1, 2, -24, 24, [-16.0, 0.0, 16.0])
+	_wall_z(1, -8, -14, 2)
+	_wall_z(1, 8, -14, 2)
 	_wall_x(1, 14, -24, -12)
 	_wall_z(1, -12, 6, 14)
 	_wall_x(1, 6, -24, -12, [-18.0])
@@ -491,8 +490,8 @@ func _build_upper_rooms() -> void:
 	# ---------- KWARTO NG MGA STAY-IN
 	var blankets := {
 		"bed1": Color(0.3, 0.45, 0.8), "bed2": Color(0.85, 0.35, 0.35),
-		"bed3": Color(0.3, 0.7, 0.4), "bed4": Color(0.9, 0.75, 0.3)}
-	for id in ["bed1", "bed2", "bed3", "bed4"]:
+		"bed3": Color(0.3, 0.7, 0.4)}
+	for id in ["bed1", "bed2", "bed3"]:
 		var rect: Rect2 = rooms[id]["r"]
 		var rx := rect.position.x
 		_bed(rx + 2.4, -12.4, blankets[id])
@@ -502,6 +501,11 @@ func _build_upper_rooms() -> void:
 		_box(p, Vector3(rx + 8.0, y0 + 0.35, -13.2), Vector3(1.0, 0.7, 0.8), WOOD, true)
 		_add_obstacle(1, rx + 8.0, -13.2, 1.0, 0.8)
 		_box(p, Vector3(rx + 6.0, y0 + 0.03, -5.0), Vector3(4.0, 0.03, 3.0), Color(0.9, 0.9, 0.85))
+		if id == "bed3":
+			# higaan ni Elvis: manipis na kutson at unan
+			_box(p, Vector3(rx + 6.0, y0 + 0.09, -5.0), Vector3(3.4, 0.14, 2.3), Color(0.86, 0.88, 0.95))
+			_box(p, Vector3(rx + 7.8, y0 + 0.2, -5.0), Vector3(0.55, 0.18, 0.95), Color.WHITE)
+			_box(p, Vector3(rx + 5.15, y0 + 0.16, -5.0), Vector3(0.7, 0.1, 2.1), Color(0.55, 0.7, 0.95))
 		_box(p, Vector3(rx + 1.5, y0 + 0.4, -4.0), Vector3(1.0, 0.8, 1.0), WOOD, true)
 		_add_obstacle(1, rx + 1.5, -4.0, 1.0, 1.0)
 	# ---------- CR (2nd floor): stalls sa kanluran, lababo sa timog
@@ -550,28 +554,80 @@ func _spawn_player() -> void:
 
 # ------------------------------------------------------------------ mga tao
 func _spawn_npcs() -> void:
-	var roster: Array = Dialogue.get_roster()
 	for id in rooms:
-		if id == "stairs":
-			continue
-		var rm: Dictionary = rooms[id]
+		talked_rooms[id] = {}
+
+	# Sa Opisina lang ang 5 staff
+	var office_rect: Rect2 = rooms["office"]["r"]
+	var office_center := Vector3(office_rect.get_center().x, 0.0, office_rect.get_center().y)
+	var office_cast: Array = Dialogue.get_office_cast()
+	var office_spots := _find_npc_spots(office_rect, 0, office_cast.size())
+	for i in office_cast.size():
+		if i >= office_spots.size():
+			break
+		_make_npc(office_cast[i], "office", office_spots[i], office_center)
+
+	# 2nd floor: 3 kwarto lang
+	var upstairs: Dictionary = Dialogue.get_upstairs_cast()
+	for rid in upstairs:
+		var cast: Array = upstairs[rid]
+		var rm: Dictionary = rooms[rid]
 		var f: int = int(rm["f"])
 		var rect: Rect2 = rm["r"]
 		var mid := rect.get_center()
 		var center := Vector3(mid.x, FLOOR_H * f, mid.y)
-		talked_rooms[id] = {}
-		var spots := _find_npc_spots(rect, f, roster.size())
-		for i in roster.size():
-			if i >= spots.size():
-				break
-			var def: Dictionary = roster[i]
-			var pos: Vector3 = spots[i]
-			var npc = NpcScript.new()
-			npc.setup(def, id, f, player, pos, center)
-			root_f[f].add_child(npc)
-			npcs.append(npc)
-			npcs_by_floor[f].append(npc)
-			_add_obstacle(f, pos.x, pos.z, 0.9, 0.9)
+		if rid == "bed2":
+			# gitnang kwarto: inuman barkada
+			_build_drink_table(rid, center)
+			var offs := [
+				Vector3(2.1, 0, 0), Vector3(0, 0, 2.1),
+				Vector3(-2.1, 0, 0), Vector3(0, 0, -2.1)]
+			for i in cast.size():
+				var pos: Vector3 = center + offs[i % offs.size()]
+				_make_npc(cast[i], rid, pos, center)
+		elif rid == "bed3":
+			# si Elvis, nakahiga sa rug
+			var pos := Vector3(rect.position.x + 6.0, FLOOR_H * f, rect.position.y + 9.0)
+			_make_npc(cast[0], rid, pos, pos + Vector3(0, 0, -4))
+		elif rid == "bed1":
+			# si Alas, nasa gitna habang hinihimas ang manok
+			var pos := Vector3(rect.position.x + 8.0, FLOOR_H * f, rect.position.y + 9.0)
+			_make_npc(cast[0], rid, pos, center)
+		else:
+			var spots := _find_npc_spots(rect, f, cast.size())
+			for i in cast.size():
+				if i >= spots.size():
+					break
+				_make_npc(cast[i], rid, spots[i], center)
+
+
+func _make_npc(def: Dictionary, rid: String, pos: Vector3, look_point: Vector3) -> void:
+	var f: int = int(rooms[rid]["f"])
+	var npc = NpcScript.new()
+	npc.setup(def, rid, f, player, pos, look_point)
+	root_f[f].add_child(npc)
+	npcs.append(npc)
+	npcs_by_floor[f].append(npc)
+	room_cast_size[rid] = int(room_cast_size.get(rid, 0)) + 1
+	if String(def.get("pose", "stand")) == "lie":
+		_add_obstacle(f, pos.x + 0.9, pos.z, 2.2, 1.1)
+	else:
+		_add_obstacle(f, pos.x, pos.z, 0.9, 0.9)
+
+
+func _build_drink_table(rid: String, center: Vector3) -> void:
+	var f: int = int(rooms[rid]["f"])
+	var p: Node = root_f[f]
+	_cyl(p, center + Vector3(0, 0.45, 0), 0.72, 0.9, Color(0.42, 0.28, 0.16), true)
+	_cyl(p, center + Vector3(0, 0.92, 0), 0.8, 0.08, Color(0.58, 0.4, 0.24))
+	var bottle_colors := [Color(0.2, 0.5, 0.25), Color(0.62, 0.42, 0.16), Color(0.9, 0.9, 0.85)]
+	for i in 3:
+		_cyl(p, center + Vector3(-0.38 + i * 0.38, 1.15, -0.18), 0.06, 0.4, bottle_colors[i])
+	for i in 4:
+		var ang := TAU * float(i) / 4.0
+		_cyl(p, center + Vector3(cos(ang) * 0.62, 1.0, sin(ang) * 0.62), 0.05, 0.14, Color(0.9, 0.75, 0.35))
+	_cyl(p, center + Vector3(0.12, 1.005, 0.32), 0.3, 0.05, Color(0.92, 0.92, 0.95))
+	_add_obstacle(f, center.x, center.z, 1.8, 1.8)
 
 
 func _find_npc_spots(rect: Rect2, f: int, count: int) -> Array:
@@ -1019,7 +1075,8 @@ func _start_dialogue(npc) -> void:
 	if not talked_rooms.has(rid):
 		talked_rooms[rid] = {}
 	talked_rooms[rid][npc.npc_id] = true
-	if not rooms_done.has(rid) and talked_rooms[rid].size() >= 5:
+	var need: int = int(room_cast_size.get(rid, 1))
+	if not rooms_done.has(rid) and talked_rooms[rid].size() >= need:
 		rooms_done[rid] = true
 		_toast("Nakausap mo ang lahat ng tao sa kwarto na ito!", 2.2)
 	_show_dialogue_line()

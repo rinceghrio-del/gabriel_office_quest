@@ -14,7 +14,7 @@ extends RefCounted
 #
 # ROOM IDs:
 #   lobby, conference, office, warehouse, cr1   (Ground floor)
-#   bed1, bed2, bed3, bed4, cr2                 (2nd floor)
+#   bed1, bed2, bed3, cr2                       (2nd floor)
 
 static func get_levels() -> Array:
 	return [
@@ -33,11 +33,11 @@ static func get_levels() -> Array:
 			"beacon": false, "arrow": true,
 			"items": [
 				{"name": "OLT Card", "style": "box", "color": Color(0.1, 0.55, 0.3), "rooms": ["office", "lobby"]},
-				{"name": "Splitter 1:8", "style": "box", "color": Color(0.2, 0.4, 0.85), "rooms": ["bed1", "bed2", "bed3", "bed4"]},
+				{"name": "Splitter 1:8", "style": "box", "color": Color(0.2, 0.4, 0.85), "rooms": ["bed1", "bed2", "bed3"]},
 				{"name": "Patch Cord", "style": "cylinder", "color": Color(0.95, 0.8, 0.1), "rooms": ["conference"]},
 				{"name": "Fiber Cleaver", "style": "toolbox", "rooms": ["warehouse"]},
 				{"name": "Power Meter", "style": "box", "color": Color(0.9, 0.35, 0.1), "rooms": ["cr2", "cr1"]},
-				{"name": "Cable Tester", "style": "adaptor", "rooms": ["bed3", "bed4", "bed1"]},
+				{"name": "Cable Tester", "style": "adaptor", "rooms": ["bed3", "bed1", "bed2"]},
 			],
 		},
 		{

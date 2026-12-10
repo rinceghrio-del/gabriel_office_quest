@@ -20,11 +20,16 @@ PAANO PALITAN ANG LEVELS / GAMIT
   Magdagdag lang ng bagong { ... } block para sa bagong level.
 
 MGA TAO SA OPISINA (NPC)
-- Bawat kwarto may 5 tauhan: Ynah, Olay, Kathy, Noli, at Boss Miguel.
+- Sa OPISINA lang ang 5 staff: Ynah, Olay, Kathy, Noli, at Boss Miguel.
+- Sa 2nd floor (3 kwarto):
+  * Kwarto 1 - si Alas, naghihimas ng manok na panabong.
+  * Kwarto 2 (gitna) - inuman barkada: Jimboy, Ambida, Toto, at Mac-mac.
+  * Kwarto 3 - si Elvis, nakahiga, naka-cellphone, at nakalabas ang tiyan.
 - Lumapit sa tao at pindutin ang KAUSAPIN button (o "E" sa PC) para kausapin.
 - May tsismis din sila kung saan may nakatagong gamit.
 - Usapan / ugali ng bawat tao: scripts/dialogue_data.gd
-  (nandoon din ang kulay ng damit, buhok, at itsura nila).
+  (nandoon din ang kulay ng damit, buhok, at itsura nila, at kung saang
+  kwarto sila nakalagay).
 - Ang mismong low-poly na modelo ng tao: scripts/npc.gd
 
 PAANO GAWING TOTOONG ITSURA NI GABRIEL
