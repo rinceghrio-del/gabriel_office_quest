@@ -109,7 +109,7 @@ func show_menu() -> void:
 	quit.pressed.connect(func(): get_tree().quit())
 	row.add_child(quit)
 
-	box.add_child(_label("Controls: kaliwang daliri = lakad, kanang daliri = ikot ng camera, pinch (2 daliri sa kanan) = zoom\n(PC: WASD = lakad, arrow keys = camera)", 18, Color(0.6, 0.7, 0.85)))
+	box.add_child(_label("Controls: kaliwang daliri = lakad, kanang daliri = ikot ng camera, pinch (2 daliri sa kanan) = zoom\n(PC: WASD = lakad, arrow keys = camera, E = kausapin ang tao)", 18, Color(0.6, 0.7, 0.85)))
 
 
 func _on_reset() -> void:

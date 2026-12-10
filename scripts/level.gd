@@ -10,8 +10,11 @@ signal next_requested(level_index: int)
 
 const TouchScript := preload("res://scripts/touch_controls.gd")
 const PlayerScript := preload("res://scripts/player.gd")
+const NpcScript := preload("res://scripts/npc.gd")
+const Dialogue := preload("res://scripts/dialogue_data.gd")
 
 const PICKUP_DIST := 1.2
+const TALK_DIST := 2.9
 const FLOOR_H := 3.4
 const WALL_H := 3.0
 const TH := 0.3
@@ -51,6 +54,23 @@ var item_labels := {}
 var mat_cache := {}
 var mesh_cache := {}
 
+var npcs: Array = []
+var npcs_by_floor: Array = [[], []]
+var near_npc = null
+var talk_btn: Button
+var talk_prompt: Label
+var dialogue_panel: PanelContainer
+var dialogue_name: Label
+var dialogue_text: Label
+var dialogue_hint: Label
+var dialogue_next: Button
+var dialogue_lines: Array = []
+var dialogue_idx := 0
+var dialogue_open := false
+var active_npc = null
+var talked_rooms := {}
+var rooms_done := {}
+
 
 func setup(idx: int, d: Dictionary, total: int) -> void:
 	level_index = idx
@@ -71,6 +91,7 @@ func _ready() -> void:
 	_build_ramp()
 	_build_room_labels()
 	_spawn_player()
+	_spawn_npcs()
 	_spawn_items()
 	_build_hud()
 	_toast("Hanapin ang %d gamit!" % items.size(), 2.5)
@@ -527,6 +548,71 @@ func _spawn_player() -> void:
 	pitch_node.add_child(cam)
 
 
+# ------------------------------------------------------------------ mga tao
+func _spawn_npcs() -> void:
+	var roster: Array = Dialogue.get_roster()
+	for id in rooms:
+		if id == "stairs":
+			continue
+		var rm: Dictionary = rooms[id]
+		var f: int = int(rm["f"])
+		var rect: Rect2 = rm["r"]
+		var mid := rect.get_center()
+		var center := Vector3(mid.x, FLOOR_H * f, mid.y)
+		talked_rooms[id] = {}
+		var spots := _find_npc_spots(rect, f, roster.size())
+		for i in roster.size():
+			if i >= spots.size():
+				break
+			var def: Dictionary = roster[i]
+			var pos: Vector3 = spots[i]
+			var npc = NpcScript.new()
+			npc.setup(def, id, f, player, pos, center)
+			root_f[f].add_child(npc)
+			npcs.append(npc)
+			npcs_by_floor[f].append(npc)
+			_add_obstacle(f, pos.x, pos.z, 0.9, 0.9)
+
+
+func _find_npc_spots(rect: Rect2, f: int, count: int) -> Array:
+	var candidates: Array = []
+	var inset := 1.5
+	var step := 0.75
+	var z := rect.position.y + inset
+	while z <= rect.end.y - inset + 0.01:
+		var x := rect.position.x + inset
+		while x <= rect.end.x - inset + 0.01:
+			var p := Vector2(x, z)
+			var ok := not _blocked(p, f)
+			if ok and f == 0 and p.distance_to(Vector2(SPAWN.x, SPAWN.z)) < 3.5:
+				ok = false
+			if ok:
+				candidates.append(Vector3(x, FLOOR_H * f, z))
+			x += step
+		z += step
+
+	if candidates.is_empty():
+		var c := rect.get_center()
+		return [Vector3(c.x, FLOOR_H * f, c.y)]
+
+	var spots: Array = [candidates[rng.randi() % candidates.size()]]
+	while spots.size() < count:
+		var best = null
+		var best_d := -1.0
+		for cand in candidates:
+			var closest := INF
+			for s in spots:
+				closest = minf(closest, (cand as Vector3).distance_to(s))
+			if closest > best_d:
+				best_d = closest
+				best = cand
+		if best == null:
+			break
+		spots.append(best)
+		candidates.erase(best)
+	return spots
+
+
 # ------------------------------------------------------------------ items
 func _spawn_items() -> void:
 	var placed: Array = []
@@ -688,9 +774,89 @@ func _build_hud() -> void:
 	toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	toast.modulate.a = 0.0
 	hud.add_child(toast)
-	toast.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	toast.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	toast.offset_top = -190.0
 	toast.offset_bottom = -130.0
+
+	_build_talk_ui()
+
+
+func _build_talk_ui() -> void:
+	talk_prompt = Label.new()
+	talk_prompt.add_theme_font_size_override("font_size", 21)
+	talk_prompt.add_theme_color_override("font_color", Color(1.0, 0.95, 0.7))
+	talk_prompt.add_theme_color_override("font_outline_color", Color.BLACK)
+	talk_prompt.add_theme_constant_override("outline_size", 6)
+	talk_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	talk_prompt.text = ""
+	hud.add_child(talk_prompt)
+	talk_prompt.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	talk_prompt.offset_top = -86.0
+	talk_prompt.offset_bottom = -48.0
+
+	talk_btn = Button.new()
+	talk_btn.text = "KAUSAPIN"
+	talk_btn.add_theme_font_size_override("font_size", 20)
+	talk_btn.add_theme_color_override("font_color", Color(0.1, 0.08, 0.03))
+	var tsb := StyleBoxFlat.new()
+	tsb.bg_color = Color(1.0, 0.82, 0.32)
+	tsb.set_corner_radius_all(14)
+	tsb.set_content_margin_all(8)
+	talk_btn.add_theme_stylebox_override("normal", tsb)
+	var tsb_h := tsb.duplicate()
+	tsb_h.bg_color = Color(1.0, 0.9, 0.55)
+	talk_btn.add_theme_stylebox_override("hover", tsb_h)
+	talk_btn.add_theme_stylebox_override("pressed", tsb_h)
+	talk_btn.visible = false
+	talk_btn.pressed.connect(_on_talk_pressed)
+	hud.add_child(talk_btn)
+	talk_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	talk_btn.offset_left = -286.0
+	talk_btn.offset_right = -24.0
+	talk_btn.offset_top = -150.0
+	talk_btn.offset_bottom = -92.0
+
+	dialogue_panel = PanelContainer.new()
+	var psb := StyleBoxFlat.new()
+	psb.bg_color = Color(0.05, 0.07, 0.12, 0.92)
+	psb.set_corner_radius_all(14)
+	psb.set_content_margin_all(18)
+	psb.border_width_left = 3
+	psb.border_width_top = 3
+	psb.border_width_right = 3
+	psb.border_width_bottom = 3
+	psb.border_color = Color(1.0, 0.82, 0.35, 0.8)
+	dialogue_panel.add_theme_stylebox_override("panel", psb)
+	dialogue_panel.visible = false
+	hud.add_child(dialogue_panel)
+	dialogue_panel.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	dialogue_panel.offset_left = 16.0
+	dialogue_panel.offset_right = -16.0
+	dialogue_panel.offset_top = -250.0
+	dialogue_panel.offset_bottom = -18.0
+
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 8)
+	dialogue_panel.add_child(box)
+	dialogue_name = _lbl("", 26, Color(1, 0.85, 0.4))
+	box.add_child(dialogue_name)
+	dialogue_text = _lbl("", 24, Color.WHITE)
+	dialogue_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	dialogue_text.custom_minimum_size = Vector2(0, 78)
+	dialogue_text.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	box.add_child(dialogue_text)
+	dialogue_hint = _lbl("", 16, Color(0.65, 0.75, 0.9))
+	box.add_child(dialogue_hint)
+
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_END
+	box.add_child(row)
+	dialogue_next = Button.new()
+	dialogue_next.text = "SUSUNOD"
+	dialogue_next.custom_minimum_size = Vector2(190, 48)
+	dialogue_next.add_theme_font_size_override("font_size", 20)
+	dialogue_next.pressed.connect(_advance_dialogue)
+	row.add_child(dialogue_next)
 
 
 func _update_progress() -> void:
@@ -709,6 +875,18 @@ func _toast(text: String, secs: float = 1.6) -> void:
 
 # ------------------------------------------------------------------ loop
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		var key: int = event.keycode
+		if key == KEY_E or key == KEY_ENTER or key == KEY_SPACE:
+			if dialogue_open:
+				_advance_dialogue()
+				get_viewport().set_input_as_handled()
+			elif near_npc != null:
+				_start_dialogue(near_npc)
+				get_viewport().set_input_as_handled()
+		elif key == KEY_ESCAPE and dialogue_open:
+			_close_dialogue()
+			get_viewport().set_input_as_handled()
 	# PC: mouse wheel para sa zoom
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
@@ -762,7 +940,7 @@ func _process(delta: float) -> void:
 	if Input.is_key_pressed(KEY_D):
 		mv.x += 1.0
 	mv = mv.limit_length(1.0)
-	if finished:
+	if finished or dialogue_open:
 		mv = Vector2.ZERO
 	player.wish_dir = Basis(Vector3.UP, yaw) * Vector3(mv.x, 0.0, mv.y)
 
@@ -776,6 +954,134 @@ func _process(delta: float) -> void:
 	room_label.text = "Nasa: " + _current_room_name()
 
 	_update_items(delta)
+	_update_talk_target()
+
+
+func _update_talk_target() -> void:
+	if dialogue_open or finished:
+		near_npc = null
+		if talk_btn != null:
+			talk_btn.visible = false
+		if talk_prompt != null:
+			talk_prompt.text = ""
+		return
+
+	var pf := _player_floor()
+	var best = null
+	var best_d := TALK_DIST
+	for npc in npcs_by_floor[pf]:
+		if not is_instance_valid(npc):
+			continue
+		var d := Vector2(npc.position.x - player.position.x, npc.position.z - player.position.z).length()
+		if d < best_d:
+			best_d = d
+			best = npc
+	near_npc = best
+
+	if talk_btn == null:
+		return
+	if near_npc != null:
+		talk_btn.visible = true
+		talk_btn.text = "KAUSAPIN SI " + String(near_npc.display_name).to_upper()
+		talk_prompt.text = "Pindutin ang KAUSAPIN (o E) para kausapin si %s" % near_npc.display_name
+	else:
+		talk_btn.visible = false
+		talk_prompt.text = ""
+
+
+func _on_talk_pressed() -> void:
+	if dialogue_open:
+		_advance_dialogue()
+	elif near_npc != null:
+		_start_dialogue(near_npc)
+
+
+func _start_dialogue(npc) -> void:
+	active_npc = npc
+	dialogue_open = true
+	npc.talk_count += 1
+	npc.is_talking = true
+	dialogue_lines = Dialogue.get_lines(npc.npc_id, npc.room_id, npc.talk_count == 1, rng)
+	if rng.randf() < 0.4:
+		var hint := _pick_hint_line()
+		if hint != "":
+			dialogue_lines.append(hint)
+	dialogue_idx = 0
+	dialogue_name.text = npc.display_name
+	dialogue_name.add_theme_color_override("font_color", npc.accent)
+	dialogue_panel.visible = true
+	talk_btn.visible = false
+	talk_prompt.text = ""
+	toast.offset_top = -330.0
+	toast.offset_bottom = -270.0
+
+	var rid: String = npc.room_id
+	if not talked_rooms.has(rid):
+		talked_rooms[rid] = {}
+	talked_rooms[rid][npc.npc_id] = true
+	if not rooms_done.has(rid) and talked_rooms[rid].size() >= 5:
+		rooms_done[rid] = true
+		_toast("Nakausap mo ang lahat ng tao sa kwarto na ito!", 2.2)
+	_show_dialogue_line()
+
+
+func _pick_hint_line() -> String:
+	var remaining: Array = []
+	for it in items:
+		if not it["got"]:
+			remaining.append(it)
+	if remaining.is_empty():
+		return ""
+	var it: Dictionary = remaining[rng.randi() % remaining.size()]
+	var rn: Node3D = it["root"]
+	var f := 1 if rn.position.y > 1.0 else 0
+	var rname := _room_name_at(Vector2(rn.position.x, rn.position.z), f)
+	if rname == "":
+		return ""
+	return "Tsismis lang: may nakita akong %s sa %s. Baka kailangan mo." % [it["name"], rname]
+
+
+func _room_name_at(p: Vector2, f: int) -> String:
+	for id in rooms:
+		var rm: Dictionary = rooms[id]
+		if int(rm["f"]) != f:
+			continue
+		var rect: Rect2 = rm["r"]
+		if rect.has_point(p):
+			return rm["name"]
+	return ""
+
+
+func _show_dialogue_line() -> void:
+	if dialogue_idx >= dialogue_lines.size():
+		_close_dialogue()
+		return
+	dialogue_text.text = str(dialogue_lines[dialogue_idx])
+	var last := dialogue_idx >= dialogue_lines.size() - 1
+	dialogue_next.text = "TAPOS" if last else "SUSUNOD"
+	if last:
+		dialogue_hint.text = "Pindutin ang TAPOS, E, o ESC para isara"
+	else:
+		dialogue_hint.text = "Pindutin ang SUSUNOD o E para magpatuloy"
+
+
+func _advance_dialogue() -> void:
+	if not dialogue_open:
+		return
+	dialogue_idx += 1
+	_show_dialogue_line()
+
+
+func _close_dialogue() -> void:
+	if active_npc != null and is_instance_valid(active_npc):
+		active_npc.is_talking = false
+	active_npc = null
+	dialogue_open = false
+	dialogue_panel.visible = false
+	dialogue_idx = 0
+	dialogue_lines = []
+	toast.offset_top = -190.0
+	toast.offset_bottom = -130.0
 
 
 func _update_items(delta: float) -> void:

@@ -1,0 +1,7 @@
+# Godot editor / import cache
+.godot/
+
+# Build outputs
+*.apk
+*.aab
+build/
