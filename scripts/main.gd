@@ -4,6 +4,7 @@ extends Node
 const SAVE_PATH := "user://save.cfg"
 const LevelScript := preload("res://scripts/level.gd")
 const LevelData := preload("res://scripts/level_data.gd")
+const FiberScript := preload("res://scripts/fiber_mission.gd")
 
 var unlocked: int = 1
 var current: Node = null
@@ -98,6 +99,12 @@ func show_menu() -> void:
 		b.pressed.connect(start_level.bind(i))
 		box.add_child(b)
 
+	box.add_child(_label("-  SPECIAL MISSION  -", 20, Color(0.6, 0.85, 1.0)))
+	var fb := _button("FIBER INSTALL  -  5 km Multicab Mission", Vector2(620, 74))
+	fb.add_theme_color_override("font_color", Color(1.0, 0.85, 0.35))
+	fb.pressed.connect(start_fiber_mission)
+	box.add_child(fb)
+
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 16)
@@ -109,7 +116,7 @@ func show_menu() -> void:
 	quit.pressed.connect(func(): get_tree().quit())
 	row.add_child(quit)
 
-	box.add_child(_label("Controls: kaliwang daliri = lakad, kanang daliri = ikot ng camera, pinch (2 daliri sa kanan) = zoom\n(PC: WASD = lakad, arrow keys = camera, E = kausapin ang tao)", 18, Color(0.6, 0.7, 0.85)))
+	box.add_child(_label("Controls: kaliwang daliri = lakad, kanang daliri = ikot ng camera, pinch (2 daliri sa kanan) = zoom\n(PC: WASD = lakad, arrow keys = camera, E = kausapin ang tao / gumamit)\nFiber Mission: W/↑ = gas, S/↓ = preno, A D / ← → = manibela, SHIFT = turbo, E = aksyon", 18, Color(0.6, 0.7, 0.85)))
 
 
 func _on_reset() -> void:
@@ -127,6 +134,15 @@ func start_level(idx: int) -> void:
 	lvl.next_requested.connect(start_level)
 	add_child(lvl)
 	current = lvl
+
+
+func start_fiber_mission() -> void:
+	_clear()
+	var fm = FiberScript.new()
+	fm.exit_requested.connect(show_menu)
+	fm.restart_requested.connect(start_fiber_mission)
+	add_child(fm)
+	current = fm
 
 
 func _on_level_completed(idx: int) -> void:

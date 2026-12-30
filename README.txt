@@ -6,6 +6,8 @@ PAANO BUKSAN SA PC
 2. Buksan ang Godot > Import > piliin ang project.godot sa folder na ito.
 3. Pindutin ang F5 para i-play.
    PC controls: WASD = lakad, arrow keys = ikot ng camera, E = kausapin.
+   Sa Fiber Mission: W/Up = gas, S/Down = preno/atras, A D / Left Right = manibela,
+   SHIFT = turbo, E = aksyon (kunin ang ladder, umakyat, mag-install).
 
 PAANO I-EXPORT SA ANDROID (APK)
 1. Mag-install ng JDK 17 at Android Studio (para sa Android SDK).
@@ -18,6 +20,25 @@ PAANO I-EXPORT SA ANDROID (APK)
 PAANO PALITAN ANG LEVELS / GAMIT
 - scripts/level_data.gd  -> pangalan ng level, laki ng kwarto, listahan ng gamit.
   Magdagdag lang ng bagong { ... } block para sa bagong level.
+
+FIBER INSTALL MISSION (5 km Multicab Mission)
+- Piliin sa main menu ang "FIBER INSTALL - 5 km Multicab Mission".
+- Phase 1 (Drive): si Gabriel ay nagmamaneho ng multicab na may ladder sa bubong
+  mula sa Fiber Ops Barracks papuntang Brgy. Maharlika Subdivision - 5 km ang layo.
+  W/Up = gas, S/Down = preno/atras, A D / Left Right = manibela,
+  SHIFT (o TURBO button) = bumibilis. May gauge sa kanang taas: layo, bilis, at progress.
+- Pagdating sa 5 km, awtomatikong mag-preno at mag-fade papunta sa subdivision.
+- Phase 2 (Work): kumpletuhin ang 4 na poste at 4 na bahay:
+  1. Lumapit sa multicab, pindutin ang KUNIN ANG LADDER (o E) para makuha sa bubong.
+  2. Dalhin ang ladder sa poste at pindutin ang IKASA ANG LADDER.
+  3. Pindutin ang UMAKYAT SA POSTE, umakyat hanggang tuktok.
+  4. Sa tuktok: IKABIT ANG FIBER (1.6s) - magiging OK ang poste at may cable papuntang bahay.
+  5. Pindutin ang BUMABA, tapos KUNIN ANG LADDER para magamit sa susunod na poste.
+  6. Pumunta sa katapat na bahay at pindutin ang IKABIT ANG INTERNET (1.4s) -> FIBER ONLINE!
+  (Kailangan may fiber muna ang poste ng bahay bago ito ma-install.)
+- May gabay na dilaw na arrow papunta sa susunod na gagawin, at checklist sa kaliwang taas.
+- Pagkatapos ng 4 na bahay: MISSION COMPLETE! Pwede pang "Mag-drive Muli" o bumalik sa Menu.
+- Scripts: scripts/multicab.gd (multicab + ladder sa bubong), scripts/fiber_mission.gd (buong mission).
 
 MGA TAO SA OPISINA (NPC)
 - Sa OPISINA lang ang 5 staff: Ynah, Olay, Kathy, Noli, at Boss Miguel.
@@ -45,3 +66,5 @@ FILES
 - scripts/dialogue_data.gd      : pangalan, kulay, at usapan ng mga tao
 - scripts/touch_controls.gd     : joystick, camera look, arrow
 - scripts/level_data.gd         : mga level
+- scripts/multicab.gd           : multicab na may ladder sa bubong
+- scripts/fiber_mission.gd       : Fiber Install Mission (5 km drive + pag-install)
