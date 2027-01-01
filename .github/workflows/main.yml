@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 env:
   GODOT_VERSION: "4.3"
 
@@ -23,19 +26,61 @@ jobs:
           mkdir -v -p ~/.local/share/godot/export_templates/
           mv /root/.local/share/godot/export_templates/${GODOT_VERSION}.stable ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
 
-      - name: Create debug keystore
+      - name: Install Android SDK components
         run: |
-          keytool -keyalg RSA -genkeypair -alias androiddebugkey \
-            -keypass android -keystore $HOME/debug.keystore \
-            -storepass android -dname "CN=Android Debug,O=Android,C=US" \
-            -validity 9999 -deststoretype pkcs12
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/lib/android-sdk}}"
+          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK/cmdline-tools" -name sdkmanager -type f | head -n 1)"
+          fi
+          echo "sdkmanager: $SDKMANAGER"
+          (yes || true) | "$SDKMANAGER" --sdk_root="$SDK" "platforms;android-34" "build-tools;34.0.0" > /tmp/sdkmanager.log 2>&1 || {
+            tail -n 60 /tmp/sdkmanager.log
+            exit 1
+          }
+          tail -n 5 /tmp/sdkmanager.log
+          ls "$SDK/platforms"
+          ls "$SDK/build-tools"
+
+      - name: Extract and prepare Android build template
+        run: |
+          rm -rf android/build android/.build_version
+          mkdir -p android/build
+          TEMPLATES_DIR="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          SOURCE_ZIP="$TEMPLATES_DIR/android_source.zip"
+          test -f "$SOURCE_ZIP"
+          TEMPLATE_ID="${GODOT_VERSION}.stable"
+          echo "Template id: $TEMPLATE_ID"
+          unzip -q -o "$SOURCE_ZIP" -d android/build
+          chmod +x android/build/gradlew
+          touch android/build/.gdignore
+          godot --headless --path . --script res://tools/prepare_android_build.gd -- android/build 25.2.9519653 1.12.0 "$TEMPLATE_ID"
+          echo "== build dir =="
+          ls android/build
+          echo "== prebuilt libs =="
+          find android/build/libs -maxdepth 3 2>/dev/null | head -n 30 || true
+          echo "== patched manifest =="
+          cat android/build/AndroidManifest.xml
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('tools/prepare_android_build.gd', 'android/overlay/**', '.github/workflows/main.yml') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
 
       - name: Configure Godot editor settings for Android
         run: |
           SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/lib/android-sdk}}"
           JDK="${JAVA_HOME:-$(dirname $(dirname $(readlink -f $(which javac))))}"
+          KEYSTORE="$GITHUB_WORKSPACE/android/keystore/gabriel.keystore"
           echo "Android SDK: $SDK"
           echo "JDK: $JDK"
+          echo "Keystore: $KEYSTORE"
+          test -f "$KEYSTORE"
           mkdir -v -p ~/.config/godot
           cat > ~/.config/godot/editor_settings-4.3.tres <<SETTINGS
           [gd_resource type="EditorSettings" format=3]
@@ -43,23 +88,51 @@ jobs:
           [resource]
           export/android/android_sdk_path = "$SDK"
           export/android/java_sdk_path = "$JDK"
-          export/android/debug_keystore = "$HOME/debug.keystore"
-          export/android/debug_keystore_user = "androiddebugkey"
-          export/android/debug_keystore_pass = "android"
+          export/android/debug_keystore = "$KEYSTORE"
+          export/android/debug_keystore_user = "gabriel"
+          export/android/debug_keystore_pass = "gabriel123"
           SETTINGS
+          cat ~/.config/godot/editor_settings-4.3.tres
+
+      - name: Bump app version
+        run: |
+          VERSION_CODE="${{ github.run_number }}"
+          VERSION_NAME="1.0.${VERSION_CODE}"
+          sed -i -E "s|^version/code=.*|version/code=${VERSION_CODE}|" export_presets.cfg
+          sed -i -E "s|^version/name=.*|version/name=\"${VERSION_NAME}\"|" export_presets.cfg
+          sed -i -E "s|^config/version=.*|config/version=\"${VERSION_NAME}\"|" project.godot
+          echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "Version: ${VERSION_NAME} (code ${VERSION_CODE})"
+          grep -E "^version/|^config/version" export_presets.cfg project.godot
 
       - name: Import project resources
         run: |
           godot --headless --verbose --import || true
 
-      - name: Export APK
+      - name: Export APK (gradle build)
         run: |
           mkdir -v -p build
           godot --headless --verbose --export-debug "Android" build/GabrielOfficeQuest.apk
           ls -la build
+          test -f build/GabrielOfficeQuest.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: GabrielOfficeQuest-apk
           path: build/GabrielOfficeQuest.apk
+
+      - name: Publish GitHub Release
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION_NAME }}
+          name: Gabriel's Office Quest v${{ env.VERSION_NAME }}
+          body: |
+            version_code=${{ env.VERSION_CODE }}
+
+            Automatic build mula sa green GitHub Actions run #${{ env.VERSION_CODE }}.
+            Commit: ${{ github.sha }}
+          files: build/GabrielOfficeQuest.apk
+          fail_on_unmatched_files: true

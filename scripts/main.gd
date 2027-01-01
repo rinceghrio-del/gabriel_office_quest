@@ -5,17 +5,26 @@ const SAVE_PATH := "user://save.cfg"
 const LevelScript := preload("res://scripts/level.gd")
 const LevelData := preload("res://scripts/level_data.gd")
 const FiberScript := preload("res://scripts/fiber_mission.gd")
+const UpdaterScript := preload("res://scripts/updater.gd")
 
 var unlocked: int = 1
 var current: Node = null
 var menu_layer: CanvasLayer = null
 var levels: Array = []
+var updater: CanvasLayer = null
+var update_button: Button = null
 
 
 func _ready() -> void:
 	levels = LevelData.get_levels()
 	_load_save()
+	updater = UpdaterScript.new()
+	updater.name = "Updater"
+	add_child(updater)
+	updater.state_changed.connect(_on_updater_state_changed)
 	show_menu()
+	if OS.has_feature("android"):
+		updater.call_deferred("auto_check")
 
 
 func _notification(what: int) -> void:
@@ -47,6 +56,7 @@ func _clear() -> void:
 	if menu_layer != null:
 		menu_layer.queue_free()
 		menu_layer = null
+	update_button = null
 
 
 func _label(text: String, size: int, color: Color = Color.WHITE) -> Label:
@@ -112,11 +122,28 @@ func show_menu() -> void:
 	var reset := _button("I-reset ang Progress", Vector2(300, 56), 22)
 	reset.pressed.connect(_on_reset)
 	row.add_child(reset)
+	var ub := _button(updater.button_label(), Vector2(300, 56), 22)
+	if updater.has_update():
+		ub.add_theme_color_override("font_color", Color(1.0, 0.85, 0.35))
+	ub.pressed.connect(updater.manual_check)
+	row.add_child(ub)
+	update_button = ub
 	var quit := _button("Lumabas", Vector2(300, 56), 22)
 	quit.pressed.connect(func(): get_tree().quit())
 	row.add_child(quit)
 
 	box.add_child(_label("Controls: kaliwang daliri = lakad, kanang daliri = ikot ng camera, pinch (2 daliri sa kanan) = zoom\n(PC: WASD = lakad, arrow keys = camera, E = kausapin ang tao / gumamit)\nFiber Mission: W/↑ = gas, S/↓ = preno, A D / ← → = manibela, SHIFT = turbo, E = aksyon (may stop light, tricycle, jeep, bus at kotse sa kalsada)", 18, Color(0.6, 0.7, 0.85)))
+	box.add_child(_label("Gabriel's Office Quest  v%s" % updater.current_version, 16, Color(0.5, 0.6, 0.75)))
+
+
+func _on_updater_state_changed(_new_state: int) -> void:
+	if update_button == null or not is_instance_valid(update_button):
+		return
+	update_button.text = updater.button_label()
+	if updater.has_update():
+		update_button.add_theme_color_override("font_color", Color(1.0, 0.85, 0.35))
+	else:
+		update_button.add_theme_color_override("font_color", Color(0.875, 0.875, 0.875))
 
 
 func _on_reset() -> void:

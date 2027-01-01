@@ -17,6 +17,36 @@ PAANO I-EXPORT SA ANDROID (APK)
    Java SDK Path at Android SDK Path (at debug keystore kung hinihingi).
 4. Project > Export > Add... > Android > i-click ang Export Project (.apk).
 5. I-copy ang APK sa phone at i-install. (Naka-landscape na ang laro.)
+   NOTE: Ang totoong APK na gamit sa phone ay ginagawa ng GitHub Actions
+   (.github/workflows/main.yml) tuwing may bagong push sa main branch.
+   Gumagamit ito ng gradle build + ApkUpdater plugin + fixed keystore
+   (tingnan ang AUTO-UPDATE sa baba).
+
+AUTO-UPDATE (Check for Updates)
+- Kapag GREEN ang build sa GitHub Actions (branch main), awtomatikong gumagawa
+  ito ng GitHub Release (tag: v1.0.<run number>) na may APK na nakalagay.
+- Sa phone: tuwing bubuksan ang app, tahimik na tinitignan ang latest release.
+  Kapag may bagong version, lalabas ang "MAY BAGONG UPDATE!" window. Pindutin
+  ang "I-UPDATE NGAYON" -> magda-download ang app ng APK -> lalabas ang Android
+  installer -> pindutin ang INSTALL. Pwede ring pindutin ang "I-check ang Update"
+  sa main menu (magiging "May Update! vX.X.X" kapag may bago).
+- Unang beses lang: papayagan ang "Install unknown apps" para sa Gabriel's
+  Office Quest (kusang magbubukas ng Settings ang app kapag kailangan).
+- IMPORTANTE (unang update lang): dati ay random debug keystore ang ginagamit
+  sa bawat build, kaya iba-iba ang signing key. Ngayon ay fixed na ang key
+  (android/keystore/gabriel.keystore). Sa unang update, kung lumabas ang
+  "App not installed", i-uninstall muna ang LUMANG app at i-install ang bagong
+  APK mula sa app o sa GitHub Releases. Pagkatapos nito, tuloy-tuloy na ang
+  update nang hindi nawawala ang progress.
+- Sa PC: ang "I-check ang Update" ay nagbubukas lang ng release page sa browser.
+- Version: ang version code ay ang GitHub Actions run number (hal. v1.0.14),
+  kaya laging mas mataas ang bagong release kaysa sa naunang naka-install.
+- Huwag palitan ang android/keystore/gabriel.keystore (alias: gabriel,
+  password: gabriel123) para pare-pareho ang signing key ng lahat ng release.
+- Files: scripts/updater.gd (update window + download),
+  android/overlay/src/com/godot/game/ApkUpdaterPlugin.java (Android installer plugin),
+  tools/prepare_android_build.gd (inihahanda ang Godot Android build template),
+  .github/workflows/main.yml (gradle build, version bump, release publish).
 
 PAANO PALITAN ANG LEVELS / GAMIT
 - scripts/level_data.gd  -> pangalan ng level, laki ng kwarto, listahan ng gamit.
@@ -85,3 +115,4 @@ FILES
 - scripts/multicab.gd           : multicab na may ladder sa bubong
 - scripts/filipino_vehicles.gd   : tricycle, jeepney, bus, van at kotse para sa traffic
 - scripts/fiber_mission.gd       : Fiber Install Mission (7 km drive, crossing, stop light, traffic, 14 subscriber)
+- scripts/updater.gd             : in-app Check for Updates (download + install ng bagong APK)
