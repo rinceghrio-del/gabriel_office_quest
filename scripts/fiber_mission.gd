@@ -1,9 +1,12 @@
 extends Node3D
 # FIBER INSTALLATION MISSION
-# 1) Magmaneho ng multicab (may ladder sa bubong) ng 5 km mula sa
-#    Fiber Ops Barracks papunta sa Brgy. Maharlika Subdivision.
-# 2) Pagdating sa site: kunin ang ladder sa multicab, ikasa sa poste,
-#    umakyat, ikabit ang fiber, tapos ikabit ang internet sa mga bahay.
+# 1) Magmaneho ng multicab (may ladder sa bubong) ng 7 km mula sa Fiber Ops
+#    Barracks papuntang Brgy. Maharlika. May crossing/junction na may stop
+#    light sa bawat kilometro at may mga tricycle, jeep, bus at kotse na
+#    dumadaan sa kalsada.
+# 2) Sa bawat kilometro (Km 1..7) may site na may 2 subscriber. Kunin ang
+#    ladder sa multicab, ikasa sa poste, umakyat, ikabit ang fiber, tapos
+#    ikabit ang internet sa mga bahay, bago mag-drive sa susunod na kilometro.
 
 signal exit_requested
 signal restart_requested
@@ -11,10 +14,17 @@ signal restart_requested
 const TouchScript := preload("res://scripts/touch_controls.gd")
 const PlayerScript := preload("res://scripts/player.gd")
 const MulticabScript := preload("res://scripts/multicab.gd")
+const TrafficCars := preload("res://scripts/filipino_vehicles.gd")
 
-const DEST_Z := -5000.0
-const ROUTE_M := 5000.0
-const ROAD_HALF := 3.25
+const DEST_Z := -7000.0
+const ROUTE_M := 7000.0
+const ROAD_HALF := 7.2
+const ROAD_MIN_X := 0.75
+const ROAD_MAX_X := 6.45
+const LANE_FAST := 1.8
+const LANE_SLOW := 5.35
+const LANE_ON_FAST := -1.8
+const LANE_ON_SLOW := -5.35
 const MAX_SPEED := 46.0
 const BOOST_MULT := 1.45
 const ACCEL := 12.0
@@ -24,14 +34,34 @@ const REV_ACCEL := 7.0
 const COAST := 2.2
 const STEER_RATE := 1.25
 const MAX_YAW := 0.42
-const ROAD_LIMIT_X := 2.3
 const CHUNK_LEN := 100.0
 const CHUNK_MIN := -1
-const CHUNK_MAX := 49
-const CHUNK_CLEAR_Z := -4970.0
+const CHUNK_MAX := 70
 
-const PARK_POS := Vector3(6.2, 0.0, -5012.0)
-const PLAYER_START := Vector3(4.2, 0.15, -5013.2)
+# bawat kilometro (Km 1..7) may junction at subscriber site
+const SITES := 7
+const UNITS_PER_SITE := 2
+const SITE_EVERY := 1000.0
+const SITE_STREET_X := 19.0
+const SITE_HOUSE_X := 30.8
+const SITE_POLE_X := 23.35
+const SITE_UNIT_DZ := [31.0, 15.0]
+const SITE_BAY_X := 10.4
+const SITE_BAY_DZ := 45.2
+const ARRIVE_AHEAD := 64.0
+const DEPART_DZ := 62.0
+
+# traffic lights at sasakyan
+const LIGHT_PERIOD := 14.0
+const LIGHT_GREEN := 7.6
+const LIGHT_YELLOW := 1.6
+const TRAFFIC_SAME := 6
+const TRAFFIC_ONCOMING := 7
+const TRAFFIC_COLORS := [
+	Color(0.86, 0.16, 0.14), Color(0.15, 0.36, 0.72), Color(0.92, 0.93, 0.95),
+	Color(0.55, 0.57, 0.6), Color(0.2, 0.52, 0.36), Color(0.93, 0.62, 0.14),
+	Color(0.16, 0.17, 0.2), Color(0.62, 0.2, 0.5),
+]
 
 const POLE_H := 7.6
 const POLE_TOP_Y := 7.7
@@ -58,6 +88,11 @@ var finished := false
 var t := 0.0
 var mission_time := 0.0
 var km_milestone := 0
+var cur_site := 0           # site kung nasaan ang player sa work phase
+var next_site := 0          # susunod na site (0..SITES-1) para sa drive phase
+var junctions: Array = []   # {"z": float, "lights": [[r, y, g], ...]}
+var traffic: Array = []     # mga sasakyang dumadaan sa kalsada
+var bump_cd := 0.0
 
 var world: Node3D
 var vehicle
@@ -119,6 +154,7 @@ var gauge_panel: PanelContainer
 var dist_label: Label
 var speed_label: Label
 var bar_fill: ColorRect
+var gauge_hint: Label
 var action_btn: Button
 var action_prompt: Label
 var turbo_btn: Button
@@ -370,34 +406,57 @@ func _build_environment() -> void:
 	add_child(sun)
 
 
+func _site_z(s: int) -> float:
+	return -SITE_EVERY * float(s + 1)
+
+
+func _unit_code(i: int) -> String:
+	return "%d%s" % [i / UNITS_PER_SITE + 1, "A" if i % UNITS_PER_SITE == 0 else "B"]
+
+
+func _site_park_pos(s: int) -> Vector3:
+	return Vector3(SITE_BAY_X, 0.0, _site_z(s) + SITE_BAY_DZ)
+
+
+func _site_player_start(s: int) -> Vector3:
+	return Vector3(SITE_BAY_X - 1.45, 0.15, _site_z(s) + SITE_BAY_DZ - 0.7)
+
+
+func _site_trigger_z(s: int) -> float:
+	return _site_z(s) + ARRIVE_AHEAD
+
+
+func _site_done(s: int) -> bool:
+	for u in UNITS_PER_SITE:
+		if not houses[s * UNITS_PER_SITE + u]["installed"]:
+			return false
+	return true
+
+
 func _build_ground() -> void:
 	# damuhan (hindi kasama ang kalsada)
-	_box(world, Vector3(0, -0.12, -2480), Vector3(1200, 0.1, 6200), GRASS)
-	# highway mula sa barracks (z=40) hanggang sa plaza (z=-4983)
-	_box(world, Vector3(0, -0.05, -2471.5), Vector3(ROAD_HALF * 2.0, 0.1, 5023.0), ASPHALT)
-	# gilid na puting linya
-	var line_c := Color(0.9, 0.9, 0.86)
-	_box(world, Vector3(-3.02, 0.012, -2471.5), Vector3(0.1, 0.02, 5023.0), line_c)
-	_box(world, Vector3(3.02, 0.012, -2471.5), Vector3(0.1, 0.02, 5023.0), line_c)
+	_box(world, Vector3(0, -0.12, -3700.0), Vector3(1400, 0.1, 7900), GRASS)
+	# highway mula sa barracks (z=45) hanggang lampas Km 7 (z=-7420)
+	_box(world, Vector3(0, -0.05, -3687.5), Vector3(ROAD_HALF * 2.0, 0.1, 7465.0), ASPHALT)
 
 
 func _build_barracks() -> void:
 	var bz := 18.0
-	var yard := Color(0.62, 0.63, 0.65)
-	_box(world, Vector3(-8.625, -0.05, bz), Vector3(10.75, 0.1, 36.0), yard)
-	_box(world, Vector3(8.625, -0.05, bz), Vector3(10.75, 0.1, 36.0), yard)
+	var yard := Color(0.62, 0.63, 65.0 / 100.0)
+	_box(world, Vector3(-14.2, -0.05, bz), Vector3(13.6, 0.1, 36.0), yard)
+	_box(world, Vector3(14.2, -0.05, bz), Vector3(13.6, 0.1, 36.0), yard)
 
-	# gate arch papasok sa barracks
+	# gate arch papasok sa barracks (sumasaklaw sa buong 4-lane na kalsada)
 	var post_c := Color(0.8, 0.82, 0.85)
-	for sx in [-4.7, 4.7]:
-		_box(world, Vector3(sx, 2.7, -3.0), Vector3(0.55, 5.4, 0.55), post_c)
-		_box(world, Vector3(sx, 0.3, -3.0), Vector3(0.8, 0.6, 0.8), Color(0.62, 0.64, 0.67))
-	_box(world, Vector3(0, 5.78, -3.0), Vector3(10.7, 1.2, 0.5), Color(0.1, 0.2, 0.45))
-	_label3d(world, "FIBER OPS BARRACKS", Vector3(0, 5.9, -2.73), 96, 0.0055, Color(1.0, 0.9, 0.55), false)
-	_label3d(world, "FIBER INSTALL TEAM", Vector3(0, 5.47, -2.73), 44, 0.0042, Color(0.85, 0.93, 1.0), false)
+	for sx in [-8.8, 8.8]:
+		_box(world, Vector3(sx, 3.0, -3.0), Vector3(0.6, 6.0, 0.6), post_c)
+		_box(world, Vector3(sx, 0.3, -3.0), Vector3(0.9, 0.6, 0.9), Color(0.62, 0.64, 0.67))
+	_box(world, Vector3(0, 6.38, -3.0), Vector3(18.2, 1.3, 0.5), Color(0.1, 0.2, 0.45))
+	_label3d(world, "FIBER OPS BARRACKS", Vector3(0, 6.52, -2.73), 110, 0.0072, Color(1.0, 0.9, 0.55), false)
+	_label3d(world, "FIBER INSTALL TEAM  -  KM 0", Vector3(0, 6.03, -2.73), 48, 0.0052, Color(0.85, 0.93, 1.0), false)
 
 	# barracks building (kaliwa)
-	var b1 := Vector3(-11.5, 0.0, 20.0)
+	var b1 := Vector3(-15.5, 0.0, 20.0)
 	_box(world, b1 + Vector3(0, 2.2, 0), Vector3(10.0, 4.4, 12.0), Color(0.9, 0.88, 0.8))
 	_box(world, b1 + Vector3(0, 4.62, 0), Vector3(11.0, 0.36, 13.0), Color(0.12, 0.22, 0.46))
 	for i in 3:
@@ -406,7 +465,7 @@ func _build_barracks() -> void:
 	_label3d(world, "FIBER OPS BARRACKS", b1 + Vector3(5.1, 3.8, 0), 72, 0.0052, Color(1.0, 0.88, 0.5), false, PI * 0.5)
 
 	# bodega (kanan)
-	var b2 := Vector3(11.5, 0.0, 22.0)
+	var b2 := Vector3(15.5, 0.0, 22.0)
 	_box(world, b2 + Vector3(0, 2.0, 0), Vector3(10.0, 4.0, 14.0), Color(0.78, 0.82, 0.86))
 	_box(world, b2 + Vector3(0, 4.2, 0), Vector3(11.0, 0.36, 15.0), Color(0.3, 0.45, 0.6))
 	_box(world, b2 + Vector3(-5.04, 1.7, 0.0), Vector3(0.12, 3.0, 3.4), Color(0.42, 0.45, 0.5))
@@ -415,110 +474,172 @@ func _build_barracks() -> void:
 	_label3d(world, "FIBER WAREHOUSE", b2 + Vector3(-5.1, 3.5, 0), 72, 0.0052, Color(0.85, 0.93, 1.0), false, -PI * 0.5)
 
 	# flagpole
-	_cyl(world, Vector3(-5.6, 3.6, 6.0), 0.07, 7.2, Color(0.8, 0.82, 0.85))
-	_box(world, Vector3(-5.6, 6.75, 6.0), Vector3(0.05, 0.5, 1.0), Color(1.0, 0.82, 0.2))
-	_box(world, Vector3(-5.6, 7.1, 6.0), Vector3(0.05, 0.5, 1.0), Color(0.1, 0.3, 0.75))
-	_box(world, Vector3(-5.6, 7.45, 6.0), Vector3(0.05, 0.5, 1.0), Color(0.85, 0.15, 0.15))
+	_cyl(world, Vector3(-9.6, 3.6, 6.0), 0.07, 7.2, Color(0.8, 0.82, 0.85))
+	_box(world, Vector3(-9.6, 6.75, 6.0), Vector3(0.05, 0.5, 1.0), Color(1.0, 0.82, 0.2))
+	_box(world, Vector3(-9.6, 7.1, 6.0), Vector3(0.05, 0.5, 1.0), Color(0.1, 0.3, 0.75))
+	_box(world, Vector3(-9.6, 7.45, 6.0), Vector3(0.05, 0.5, 1.0), Color(0.85, 0.15, 0.15))
 
-	_add_tree(world, 8.2, 10.0, 0.9, 0)
-	_add_tree(world, -8.4, 11.0, 1.0, 0)
-	_add_tree(world, 8.6, 31.0, 1.1, 0)
-	_add_tree(world, -8.6, 31.5, 0.9, 0)
+	_add_tree(world, 8.9, 10.0, 0.9, 0)
+	_add_tree(world, -8.9, 11.0, 1.0, 0)
+	_add_tree(world, 9.0, 31.0, 1.1, 0)
+	_add_tree(world, -9.0, 31.5, 0.9, 0)
 
-func _build_site_base() -> void:
-	# collision na sahig para sa buong subdivision (top sa y = 0.0)
-	_solid(world, Vector3(0, -0.05, -5061.5), Vector3(52.0, 0.1, 158.0))
-	var plaza_c := Color(0.7, 0.71, 0.73)
-	# plaza (z -5033..-4983)
-	_box(world, Vector3(0, -0.05, -5008.0), Vector3(46.0, 0.1, 50.0), plaza_c)
-	# barangay street papunta sa mga bahay (z -5033..-5116)
-	_box(world, Vector3(0, -0.05, -5074.5), Vector3(ROAD_HALF * 2.0, 0.1, 83.0), ASPHALT)
-	_box(world, Vector3(-3.02, 0.012, -5074.5), Vector3(0.1, 0.02, 83.0), Color(0.9, 0.9, 0.86))
-	_box(world, Vector3(3.02, 0.012, -5074.5), Vector3(0.1, 0.02, 83.0), Color(0.9, 0.9, 0.86))
-	# dead-end plaza sa harap ng barangay hall (z -5116..-5136)
-	_box(world, Vector3(0, -0.05, -5126.0), Vector3(30.0, 0.1, 20.0), plaza_c)
+func _build_traffic_light(parent: Node, pos: Vector3, arm_x: float, facing: float) -> Array:
+	var pole_c := Color(0.58, 0.6, 0.64)
+	var dark := Color(0.11, 0.12, 0.14)
+	_cyl(parent, pos + Vector3(0, 0.25, 0), 0.26, 0.5, Color(0.42, 0.44, 0.47))
+	_cyl(parent, pos + Vector3(0, 3.15, 0), 0.1, 5.8, pole_c)
+	# braso (arm) papunta sa kalsada
+	_box(parent, pos + Vector3(arm_x * 1.95, 5.95, 0), Vector3(3.9, 0.11, 0.11), pole_c)
+	_box(parent, pos + Vector3(arm_x * 0.8, 5.62, 0), Vector3(1.6, 0.07, 0.07), pole_c)
+	var hx := arm_x * 3.45
+	var hy := 5.12
+	# signal housing na may 3 ilaw
+	_box(parent, pos + Vector3(hx, hy, 0), Vector3(0.46, 1.28, 0.34), dark)
+	_box(parent, pos + Vector3(hx, hy + 0.72, 0), Vector3(0.52, 0.08, 0.4), dark)
+	var mats: Array = []
+	var cols := [Color(1.0, 0.16, 0.1), Color(1.0, 0.76, 0.1), Color(0.12, 0.95, 0.38)]
+	for i in 3:
+		var m := _led_mat(cols[i])
+		mats.append(m)
+		var b := _ball(parent, pos + Vector3(hx, hy + 0.39 - i * 0.39, facing * 0.17), 0.13, Color.WHITE)
+		b.material_override = m
+		b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mats
 
-	# welcome arch (z = -5004)
-	var post_c := Color(0.82, 0.84, 0.86)
-	for sx in [-4.75, 4.75]:
-		_box(world, Vector3(sx, 2.7, -5004.0), Vector3(0.55, 5.4, 0.55), post_c)
-		_box(world, Vector3(sx, 0.3, -5004.0), Vector3(0.8, 0.6, 0.8), Color(0.62, 0.64, 0.67))
-	_box(world, Vector3(0, 5.8, -5004.0), Vector3(10.8, 1.25, 0.45), Color(0.78, 0.2, 0.16))
-	_label3d(world, "BRGY. MAHARLIKA", Vector3(0, 5.95, -5004.28), 96, 0.0058, Color(1.0, 0.92, 0.6), false)
-	_label3d(world, "FIBER INTERNET SITE", Vector3(0, 5.47, -5004.28), 44, 0.0042, Color(1.0, 0.95, 0.85), false)
 
-	# barangay hall (z = -5134)
-	var hz := -5134.0
-	var hall_wall := Color(0.94, 0.9, 0.78)
-	_box(world, Vector3(0, 2.1, hz), Vector3(18.0, 4.2, 10.0), hall_wall)
-	_prism(world, Vector3(0, 4.2 + 1.1, hz), Vector3(11.6, 2.2, 19.6), Color(0.55, 0.22, 0.16), PI * 0.5)
-	for px in [-8.2, -3.0, 3.0, 8.2]:
-		_box(world, Vector3(px, 2.1, hz + 5.25), Vector3(0.5, 4.2, 0.45), Color(0.97, 0.96, 0.92))
-	_box(world, Vector3(0, 1.5, hz + 5.04), Vector3(2.4, 3.0, 0.14), Color(0.38, 0.24, 0.14))
-	_box(world, Vector3(-6.0, 2.2, hz + 5.04), Vector3(1.8, 1.4, 0.1), Color(0.55, 0.72, 0.88))
-	_box(world, Vector3(6.0, 2.2, hz + 5.04), Vector3(1.8, 1.4, 0.1), Color(0.55, 0.72, 0.88))
-	_box(world, Vector3(0, 0.1, hz + 6.4), Vector3(5.0, 0.2, 2.2), Color(0.78, 0.79, 0.81))
-	_label3d(world, "BARANGAY HALL", Vector3(0, 4.55, hz + 5.35), 96, 0.0085, Color(1.0, 0.88, 0.45), false)
-	_cyl(world, Vector3(-12.5, 3.2, hz + 4.0), 0.08, 6.4, Color(0.8, 0.82, 0.85))
-	_box(world, Vector3(-12.5, 6.05, hz + 4.0), Vector3(0.05, 0.5, 1.1), Color(0.1, 0.3, 0.75))
-	_box(world, Vector3(-12.5, 5.55, hz + 4.0), Vector3(0.05, 0.5, 1.1), Color(0.85, 0.15, 0.15))
+func _set_traffic_led(m: StandardMaterial3D, on: bool) -> void:
+	var base := m.emission
+	if on:
+		m.albedo_color = base
+		m.emission_energy_multiplier = 1.9
+	else:
+		m.albedo_color = base.darkened(0.78)
+		m.emission_energy_multiplier = 0.08
 
-	# fiber NAP cabinet (kaliwa ng plaza)
-	var nap := Vector3(-9.0, 0.0, -5001.0)
-	_box(world, nap + Vector3(0, 0.08, 0), Vector3(1.9, 0.16, 1.2), Color(0.6, 0.62, 0.65))
-	_box(world, nap + Vector3(0, 1.12, 0), Vector3(1.4, 1.9, 0.8), Color(0.18, 0.52, 0.3), true)
-	_box(world, nap + Vector3(0, 2.12, 0), Vector3(1.55, 0.12, 0.95), Color(0.12, 0.36, 0.22))
-	_box(world, nap + Vector3(0.5, 1.15, 0.42), Vector3(0.08, 0.3, 0.06), Color(0.85, 0.87, 0.9))
-	_label3d(world, "FIBER NAP", nap + Vector3(0, 1.55, 0.42), 64, 0.006, Color(1.0, 0.95, 0.8), false)
-	_label3d(world, "FIBER NAP", nap + Vector3(0, 2.55, 0), 64, 0.006, Color(0.95, 0.85, 0.4), true)
-	# fiber cables papasok sa NAP mula sa lupa
-	_box(world, nap + Vector3(0, 0.45, 0.5), Vector3(0.5, 0.06, 0.9), Color(0.95, 0.5, 0.1))
 
-	# sari-sari store (kanan ng plaza)
-	var st := Vector3(17.5, 0.0, -5001.0)
-	_box(world, st + Vector3(0, 0.05, 0), Vector3(7.6, 0.1, 6.6), Color(0.72, 0.73, 0.75))
-	_box(world, st + Vector3(0, 1.6, 0), Vector3(6.2, 3.2, 5.4), Color(0.74, 0.9, 0.8), true)
-	_prism(world, st + Vector3(0, 3.2 + 0.8, 0), Vector3(6.2, 1.6, 7.0), Color(0.45, 0.3, 0.2), PI * 0.5)
-	_box(world, st + Vector3(-3.14, 1.45, 0.0), Vector3(0.12, 2.3, 3.2), Color(0.2, 0.18, 0.16))
-	_box(world, st + Vector3(-3.75, 2.72, 0.0), Vector3(1.3, 0.1, 5.6), Color(0.78, 0.24, 0.2))
-	_label3d(world, "SARI-SARI STORE", st + Vector3(-3.78, 3.3, 0.0), 72, 0.0055, Color(1.0, 0.9, 0.4), false, -PI * 0.5)
-	for kz in [-1.8, -0.6, 0.6, 1.8]:
-		_box(world, st + Vector3(-3.22, 0.55, kz), Vector3(0.16, 0.5, 0.7), [Color(0.9, 0.3, 0.25), Color(0.95, 0.75, 0.2), Color(0.3, 0.6, 0.9), Color(0.4, 0.75, 0.4)][int(absf(kz) * 10.0) % 4])
+func _light_state(s: int, time: float) -> int:
+	var ph := fmod(time + float(s) * 2.3, LIGHT_PERIOD)
+	if ph < LIGHT_GREEN:
+		return 0
+	if ph < LIGHT_GREEN + LIGHT_YELLOW:
+		return 1
+	return 2
 
-	# waiting shed (kaliwa, tabi ng street)
-	var ws := Vector3(-9.5, 0.0, -5038.5)
-	_box(world, ws + Vector3(0, 0.04, 0), Vector3(4.4, 0.08, 2.4), Color(0.68, 0.69, 0.71))
-	for wx in [-1.9, 1.9]:
-		for wz in [-0.9, 0.9]:
-			_box(world, ws + Vector3(wx, 1.3, wz), Vector3(0.16, 2.6, 0.16), Color(0.55, 0.57, 0.6))
-	_box(world, ws + Vector3(0, 2.7, 0), Vector3(4.8, 0.14, 2.8), Color(0.2, 0.42, 0.3))
-	_box(world, ws + Vector3(0, 0.5, -0.75), Vector3(3.4, 0.12, 0.45), Color(0.5, 0.36, 0.22))
-	_box(world, ws + Vector3(0, 0.25, -0.75), Vector3(3.2, 0.5, 0.12), Color(0.45, 0.32, 0.2))
 
-	# street lamps sa plaza
-	_add_lamp(world, -4.4, -4992.0, 1.0)
-	_add_lamp(world, 4.4, -4992.0, -1.0)
-	_add_lamp(world, -6.2, -5027.0, 1.0)
-	_add_lamp(world, 6.2, -5027.0, -1.0)
-	_add_lamp(world, -6.0, -5112.0, 1.0)
-	_add_lamp(world, 6.0, -5112.0, -1.0)
+func _update_lights() -> void:
+	for s in junctions.size():
+		var st := _light_state(s, t)
+		for mats in junctions[s]["lights"]:
+			for i in 3:
+				_set_traffic_led(mats[i], i == st)
 
-	# mga puno sa paligid ng plaza at subdivision
-	var tree_spots := [
-		[-20.0, -4994.0, 1.15, 0], [20.0, -4990.0, 1.0, 1], [-19.5, -5018.0, 1.0, 0],
-		[20.5, -5024.0, 1.1, 0], [-19.0, -5052.0, 1.1, 0], [19.0, -5046.0, 1.0, 1],
-		[-19.5, -5068.0, 1.0, 0], [19.5, -5072.0, 1.1, 0], [-19.5, -5088.0, 1.1, 0],
-		[19.5, -5106.0, 1.0, 0], [-11.0, -5113.0, 1.0, 1], [11.0, -5113.0, 1.0, 1],
-		[-15.5, -5122.0, 1.1, 0], [15.0, -5124.0, 1.1, 1], [-22.0, -5100.0, 1.0, 0],
-		[22.0, -5084.0, 1.0, 0], [-13.0, -5024.0, 0.95, 0], [14.0, -4968.0, 1.0, 0],
-		[-14.0, -4966.0, 1.0, 1],
-	]
-	for ts in tree_spots:
-		_add_tree(world, ts[0], ts[1], ts[2], ts[3])
+
+func _build_junction(s: int) -> Array:
+	var km := s + 1
+	var zk := _site_z(s)
+	var root := Node3D.new()
+	root.name = "JunctionKm%d" % km
+	world.add_child(root)
+	var white := Color(0.92, 0.92, 0.88)
+	var yellow := Color(0.96, 0.78, 0.16)
+	var walk_c := Color(0.66, 0.67, 0.69)
+	var curb_c := Color(0.82, 0.83, 0.85)
+
+	# ---- cross street (z: zk-5.5 .. zk+5.5, x: -46..46)
+	_box(root, Vector3(0, -0.05, zk), Vector3(92.0, 0.1, 11.0), ASPHALT)
+	for sx in [-1, 1]:
+		# gilid na linya ng cross street
+		_box(root, Vector3(sx * 26.9, 0.012, zk - 5.22), Vector3(38.2, 0.02, 0.1), white)
+		_box(root, Vector3(sx * 26.9, 0.012, zk + 5.22), Vector3(38.2, 0.02, 0.1), white)
+		# gitnang putol-putol na linya ng cross street
+		var dx := 11.0
+		while dx < 44.0:
+			_box(root, Vector3(sx * dx, 0.02, zk), Vector3(2.6, 0.03, 0.13), white)
+			dx += 6.5
+		# bangketa sa magkabilang gilid ng cross street
+		for sz in [-1, 1]:
+			_box(root, Vector3(sx * 28.0, 0.07, zk + sz * 6.35), Vector3(36.6, 0.14, 1.5), walk_c)
+			_box(root, Vector3(sx * 28.0, 0.085, zk + sz * 5.62), Vector3(36.6, 0.17, 0.16), curb_c)
+	# crosswalk (zebra) sa main road, magkabilang side ng crossing
+	for sz in [-1, 1]:
+		for i in 11:
+			var cx := -6.2 + i * 1.24
+			_box(root, Vector3(cx, 0.024, zk + sz * 6.95), Vector3(0.6, 0.03, 2.2), white)
+	# stop lines
+	_box(root, Vector3(3.65, 0.024, zk + 8.7), Vector3(6.5, 0.03, 0.42), white)
+	_box(root, Vector3(-3.65, 0.024, zk - 8.7), Vector3(6.5, 0.03, 0.42), white)
+
+	# ---- 4 na traffic lights sa 4 na sulok (may laman na ilaw: pula/dilaw/berde)
+	var lights: Array = []
+	for sx in [-1, 1]:
+		for sz in [-1, 1]:
+			lights.append(_build_traffic_light(root, Vector3(sx * 8.6, 0.0, zk + sz * 8.6), -float(sx), float(sz)))
+
+	# ---- km marker sign (berdeng board) sa kanan bago ang crossing
+	var sgz := zk + 13.6
+	for px in [-0.66, 0.66]:
+		_box(root, Vector3(8.35 + px, 1.25, sgz), Vector3(0.1, 2.5, 0.1), Color(0.5, 0.52, 0.56))
+	_box(root, Vector3(8.35, 2.48, sgz), Vector3(2.12, 1.1, 0.08), Color(0.96, 0.96, 0.94))
+	_box(root, Vector3(8.35, 2.48, sgz + 0.03), Vector3(1.98, 0.96, 0.08), Color(0.08, 0.42, 0.26))
+	_label3d(root, "KM %d" % km, Vector3(8.35, 2.62, sgz + 0.1), 84, 0.0058, Color(1.0, 0.97, 0.8), false)
+	_label3d(root, "BRGY. MAHARLIKA", Vector3(8.35, 2.17, sgz + 0.1), 40, 0.0042, Color(0.9, 1.0, 0.9), false)
+
+	# ---- welcome arch ng Brgy. Maharlika sa huling site (Km 7)
+	if s == SITES - 1:
+		var az := zk + 20.5
+		for sx in [-9.0, 9.0]:
+			_box(root, Vector3(sx, 3.1, az), Vector3(0.6, 6.2, 0.6), Color(0.82, 0.84, 0.86))
+			_box(root, Vector3(sx, 0.35, az), Vector3(0.95, 0.7, 0.95), Color(0.62, 0.64, 0.67))
+		_box(root, Vector3(0, 6.85, az), Vector3(18.6, 1.35, 0.5), Color(0.78, 0.2, 0.16))
+		_label3d(root, "BRGY. MAHARLIKA", Vector3(0, 7.02, az + 0.28), 112, 0.0072, Color(1.0, 0.92, 0.6), false)
+		_label3d(root, "FIBER INTERNET  -  KM 7", Vector3(0, 6.46, az + 0.28), 50, 0.0052, Color(1.0, 0.95, 0.85), false)
+
+	# ---- subscriber site (kanan ng kalsada, bago ang crossing)
+	# collision na sahig: kalsada + cross street + buong site (top sa y = 0.0)
+	_solid(root, Vector3(13.0, -0.05, zk + 18.0), Vector3(50.0, 0.1, 68.0))
+	# damuhan/looban ng site
+	_box(root, Vector3(22.6, -0.06, zk + 30.0), Vector3(30.4, 0.1, 44.0), Color(0.47, 0.63, 0.33))
+	# driveway / parking bay (dito pumaparada ang multicab)
+	_box(root, Vector3(11.7, -0.05, zk + 45.25), Vector3(9.0, 0.1, 9.5), ASPHALT)
+	for bx in [9.15, 11.65]:
+		_box(root, Vector3(bx, 0.012, zk + 45.25), Vector3(0.08, 0.02, 7.6), white)
+	# local street papasok sa mga subscriber
+	_box(root, Vector3(SITE_STREET_X, -0.05, zk + 30.0), Vector3(5.6, 0.1, 40.0), ASPHALT)
+	_box(root, Vector3(SITE_STREET_X - 2.55, 0.012, zk + 30.0), Vector3(0.09, 0.02, 39.4), white)
+	_box(root, Vector3(SITE_STREET_X + 2.55, 0.012, zk + 30.0), Vector3(0.09, 0.02, 39.4), white)
+	var dzl := zk + 13.0
+	while dzl < zk + 49.0:
+		_box(root, Vector3(SITE_STREET_X, 0.02, dzl), Vector3(0.12, 0.03, 2.2), yellow)
+		dzl += 5.2
+	# bangketa sa kaliwa ng local street
+	_box(root, Vector3(SITE_STREET_X - 3.2, 0.0, zk + 30.0), Vector3(1.0, 0.12, 40.0), walk_c)
+	_box(root, Vector3(SITE_STREET_X - 2.66, 0.02, zk + 30.0), Vector3(0.14, 0.14, 40.0), curb_c)
+
+	# street lamps ng site
+	_add_lamp(root, SITE_STREET_X - 3.2, zk + 21.6, 1.0)
+	_add_lamp(root, SITE_STREET_X - 3.2, zk + 39.4, 1.0)
+	# paligid na bakod sa likod ng mga bahay + mga puno
+	_box(root, Vector3(37.2, 0.8, zk + 31.0), Vector3(0.14, 1.2, 36.0), Color(0.8, 0.8, 0.77))
+	for pz in [zk + 13.5, zk + 22.0, zk + 31.0, zk + 40.0, zk + 48.5]:
+		_box(root, Vector3(37.2, 0.95, pz), Vector3(0.24, 1.5, 0.24), Color(0.6, 0.61, 0.63))
+	_add_tree(root, 27.6, zk + 23.0, 0.8, s % 2)
+	_add_tree(root, 33.6, zk + 23.1, 0.72, (s + 1) % 2)
+	_add_tree(root, 35.4, zk + 36.4, 0.9, 0)
+	_add_tree(root, 35.2, zk + 9.6, 0.85, 1)
+	_add_tree(root, 12.6, zk + 36.2, 0.7, 1)
+	return lights
+
+
+func _build_all_junctions() -> void:
+	for s in SITES:
+		var lights := _build_junction(s)
+		junctions.append({"z": _site_z(s), "lights": lights})
+
 
 func _build_pole(i: int, pos: Vector3, app: Vector3, side: int) -> Dictionary:
 	var root := Node3D.new()
-	root.name = "Poste%d" % (i + 1)
+	root.name = "Poste_%s" % _unit_code(i)
 	root.position = pos
 	world.add_child(root)
 	# poste (may collision)
@@ -539,7 +660,7 @@ func _build_pole(i: int, pos: Vector3, app: Vector3, side: int) -> Dictionary:
 	led.material_override = led_mat
 	# fiber coil sa poste (dekorasyon)
 	_cyl(root, app * 0.24 + Vector3(0, 4.75, -0.3), 0.14, 0.08, Color(0.95, 0.5, 0.1), false, -1.0, Vector3(PI * 0.5, 0, 0))
-	var lbl := _label3d(root, "POSTE %d" % (i + 1), app * 0.66 + Vector3(0, 4.35, 0.2), 60, 0.006, Color(1.0, 0.9, 0.45))
+	var lbl := _label3d(root, "POSTE %s" % _unit_code(i), app * 0.66 + Vector3(0, 4.35, 0.2), 60, 0.006, Color(1.0, 0.9, 0.45))
 	# ladder na nakasa (nakatago pa)
 	var lad := _make_ladder(LADDER_LEN)
 	var base_local := app * LADDER_BASE + Vector3(0, 0.0, 0)
@@ -555,7 +676,7 @@ func _build_pole(i: int, pos: Vector3, app: Vector3, side: int) -> Dictionary:
 
 func _build_house(i: int, pos: Vector3, side: int, wall: Color, roof: Color) -> Dictionary:
 	var root := Node3D.new()
-	root.name = "Bahay%d" % (i + 1)
+	root.name = "Bahay_%s" % _unit_code(i)
 	root.position = pos
 	world.add_child(root)
 	var fx := -side * 3.8
@@ -589,7 +710,6 @@ func _build_house(i: int, pos: Vector3, side: int, wall: Color, roof: Color) -> 
 		_box(root, Vector3(wx, 1.78, 3.54), Vector3(1.42, 1.3, 0.1), frame_c)
 		_box(root, Vector3(wx, 1.78, 3.58), Vector3(1.2, 1.08, 0.08), glass_c)
 		_box(root, Vector3(wx, 1.78, 3.6), Vector3(0.07, 1.08, 0.05), frame_c)
-		_box(root, Vector3(wx, 1.78, 3.44), Vector3(1.42, 1.3, 0.1), frame_c)
 
 	# modem / router sa tabi ng pinto
 	var rz := door_dz + 1.02
@@ -602,7 +722,7 @@ func _build_house(i: int, pos: Vector3, side: int, wall: Color, roof: Color) -> 
 	# maliit na fiber jack sa dingding
 	_box(root, Vector3(fx - side * 0.08, 1.55, door_dz + 0.72), Vector3(0.1, 0.24, 0.2), Color(0.95, 0.5, 0.1))
 
-	var lbl := _label3d(root, "BAHAY %d\nWALANG INTERNET" % (i + 1), Vector3(fx - side * 0.14, 2.82, 0.55), 58, 0.0042, Color(1.0, 0.62, 0.5), false, -side * PI * 0.5)
+	var lbl := _label3d(root, "BAHAY %s\nWALANG INTERNET" % _unit_code(i), Vector3(fx - side * 0.14, 2.82, 0.55), 58, 0.0042, Color(1.0, 0.62, 0.5), false, -side * PI * 0.5)
 	var door_world := pos + Vector3(fx - side * 0.65, 0.0, door_dz)
 	return {
 		"root": root, "pos": pos, "door": door_world, "pole": i, "side": side,
@@ -611,35 +731,44 @@ func _build_house(i: int, pos: Vector3, side: int, wall: Color, roof: Color) -> 
 
 
 func _build_poles_and_houses() -> void:
-	var specs := [
-		{"side": -1, "z": -5046.0, "wall": Color(0.96, 0.9, 0.76), "roof": Color(0.72, 0.2, 0.16)},
-		{"side": 1, "z": -5062.0, "wall": Color(0.74, 0.9, 0.8), "roof": Color(0.18, 0.36, 0.62)},
-		{"side": -1, "z": -5080.0, "wall": Color(0.97, 0.8, 0.68), "roof": Color(0.45, 0.3, 0.2)},
-		{"side": 1, "z": -5098.0, "wall": Color(0.76, 0.86, 0.95), "roof": Color(0.2, 0.5, 0.32)},
+	# bawat site (Km 1..7) ay may 2 subscriber: unit A at unit B
+	# [dingding A, bubong A, dingding B, bubong B]
+	var themes := [
+		[Color(0.96, 0.9, 0.76), Color(0.72, 0.2, 0.16), Color(0.74, 0.9, 0.8), Color(0.18, 0.36, 0.62)],
+		[Color(0.97, 0.8, 0.68), Color(0.45, 0.3, 0.2), Color(0.76, 0.86, 0.95), Color(0.2, 0.5, 0.32)],
+		[Color(0.93, 0.86, 0.9), Color(0.36, 0.3, 0.56), Color(0.92, 0.92, 0.8), Color(0.62, 0.26, 0.2)],
+		[Color(0.8, 0.87, 0.94), Color(0.16, 0.4, 0.56), Color(0.96, 0.9, 0.74), Color(0.6, 0.42, 0.16)],
+		[Color(0.82, 0.92, 0.82), Color(0.2, 0.46, 0.3), Color(0.95, 0.86, 0.82), Color(0.55, 0.22, 0.32)],
+		[Color(0.98, 0.93, 0.82), Color(0.5, 0.34, 0.18), Color(0.81, 0.88, 0.96), Color(0.24, 0.34, 0.6)],
+		[Color(0.96, 0.88, 0.78), Color(0.62, 0.24, 0.18), Color(0.78, 0.9, 0.86), Color(0.16, 0.44, 0.4)],
 	]
-	for i in specs.size():
-		var sp: Dictionary = specs[i]
-		var side: int = sp["side"]
-		var hz: float = sp["z"]
-		var ppos := Vector3(side * 4.35, 0.0, hz)
-		var app := Vector3(-side, 0.0, 0.0)
-		poles.append(_build_pole(i, ppos, app, side))
-		houses.append(_build_house(i, Vector3(side * 11.8, 0.0, hz), side, sp["wall"], sp["roof"]))
-		# maliliit na halaman sa harap ng bahay
-		_add_tree(world, side * 16.3, hz - 3.6, 0.55, 0)
-		_add_tree(world, side * 7.4, hz - 4.1, 0.5, 1)
+	for s in SITES:
+		var zk := _site_z(s)
+		for u in UNITS_PER_SITE:
+			var i := s * UNITS_PER_SITE + u
+			var hz := zk + float(SITE_UNIT_DZ[u])
+			var th: Array = themes[(s * 2 + u) % themes.size()]
+			var ppos := Vector3(SITE_POLE_X, 0.0, hz)
+			var app := Vector3(-1.0, 0.0, 0.0)
+			poles.append(_build_pole(i, ppos, app, 1))
+			houses.append(_build_house(i, Vector3(SITE_HOUSE_X, 0.0, hz), 1, th[u * 2], th[u * 2 + 1]))
+		# maliliit na halaman sa harap ng mga bahay
+		_add_tree(world, 25.6, zk + 25.4, 0.42, 1)
+		_add_tree(world, 25.4, zk + 21.0, 0.42, 0)
 
 
 func _spawn_vehicle() -> void:
 	vehicle = MulticabScript.new()
-	vehicle.position = Vector3(0, 0, 0)
+	vehicle.position = Vector3(LANE_FAST, 0.0, 6.0)
 	world.add_child(vehicle)
 
 
 func _spawn_player() -> void:
 	player = PlayerScript.new()
-	player.position = PLAYER_START
+	player.position = _site_player_start(0)
 	add_child(player)
+	player.visible = false
+	player.set_physics_process(false)
 	cam_pivot = Node3D.new()
 	add_child(cam_pivot)
 	pitch_node = Node3D.new()
@@ -664,6 +793,274 @@ func _build_ladders() -> void:
 	player.model.add_child(carry_ladder)
 
 
+# ------------------------------------------------------------------ traffic (mga sasakyan sa kalsada)
+func _traffic_focus_z() -> float:
+	if (mode == "drive" or mode == "arrive") and vehicle != null:
+		return vehicle.position.z
+	if player != null and player.visible:
+		return player.position.z
+	if vehicle != null:
+		return vehicle.position.z
+	return 0.0
+
+
+func _pick_traffic_kind(fast: bool) -> String:
+	var r := rng.randf()
+	if fast:
+		return "van" if r < 0.3 else "kotse"
+	if r < 0.36:
+		return "tricycle"
+	if r < 0.72:
+		return "jeepney"
+	return "bus"
+
+
+func _build_traffic_node(kind: String) -> Node3D:
+	var c: Color = TRAFFIC_COLORS[rng.randi() % TRAFFIC_COLORS.size()]
+	match kind:
+		"tricycle":
+			return TrafficCars.build_tricycle(c)
+		"jeepney":
+			var stripe := Color(0.98, 0.82, 0.2) if rng.randf() < 0.5 else Color(0.92, 0.93, 0.95)
+			return TrafficCars.build_jeepney(c, stripe)
+		"bus":
+			var routes := ["QUIAPO", "EDSA", "BACLARAN", "FAIRVIEW", "ORTIGAS", "ALABANG", "NOVALICHES", "MONUMENTO"]
+			return TrafficCars.build_bus(c, Color(0.98, 0.82, 0.2), routes[rng.randi() % routes.size()])
+		"van":
+			return TrafficCars.build_van(c if rng.randf() < 0.45 else Color(0.93, 0.93, 0.9), "FX  UV EXPRESS")
+		_:
+			return TrafficCars.build_car(c)
+
+
+func _traffic_add(x: float, dir: int, fast: bool, z: float) -> void:
+	var kind := _pick_traffic_kind(fast)
+	var node := _build_traffic_node(kind)
+	world.add_child(node)
+	node.position = Vector3(x, 0.0, z)
+	node.rotation = Vector3(0.0, 0.0 if dir < 0 else PI, 0.0)
+	var spd := 18.0
+	match kind:
+		"tricycle":
+			spd = rng.randf_range(8.0, 10.5)
+		"jeepney":
+			spd = rng.randf_range(12.5, 15.5)
+		"bus":
+			spd = rng.randf_range(13.5, 16.5)
+		"van":
+			spd = rng.randf_range(17.0, 20.5)
+		_:
+			spd = rng.randf_range(18.0, 22.5)
+	traffic.append({
+		"node": node,
+		"x": x,
+		"dir": dir,
+		"kind": kind,
+		"half": float(node.get_meta("half_len")),
+		"wheel_radius": float(node.get_meta("wheel_radius")),
+		"wheels": node.get_meta("wheels"),
+		"speed": spd,
+		"cur": spd * rng.randf_range(0.7, 0.9),
+		"spin": 0.0,
+	})
+
+
+func _spawn_traffic() -> void:
+	# lane, direksyon (-1 = kasabay papuntang Brgy. Maharlika, +1 = kaharap), mabilis?, bilang
+	var lanes := [
+		[LANE_FAST, -1, true, 2],
+		[LANE_SLOW, -1, false, 4],
+		[LANE_ON_FAST, 1, true, 3],
+		[LANE_ON_SLOW, 1, false, 4],
+	]
+	var fz := 6.0
+	for ln in lanes:
+		var lx: float = ln[0]
+		var ldir: int = ln[1]
+		var lfast: bool = ln[2]
+		var cnt: int = ln[3]
+		for i in cnt:
+			var z: float = fz - rng.randf_range(55.0, 85.0) - float(i) * 48.0 - float(i) * rng.randf_range(0.0, 14.0)
+			_traffic_add(lx, ldir, lfast, z)
+
+
+func _traffic_free_z(x: float, dir: int, z0: float, self_idx: int) -> float:
+	var z := z0
+	for attempt in 8:
+		var ok := true
+		for j in traffic.size():
+			if j == self_idx:
+				continue
+			var o: Dictionary = traffic[j]
+			if int(o["dir"]) != dir or absf(float(o["x"]) - x) > 1.25:
+				continue
+			var gap := absf((o["node"] as Node3D).position.z - z) - float(o["half"]) - 6.0
+			if gap < 4.0:
+				ok = false
+				break
+		if ok:
+			return z
+		z -= 34.0
+	return z
+
+
+func _clear_traffic_ahead(z_from: float, dist: float) -> void:
+	# ilipat sa likod ang mga sasakyang masyadong malapit sa unahan ng bagong spawn
+	for i in traffic.size():
+		var e: Dictionary = traffic[i]
+		var node: Node3D = e["node"]
+		var dir: int = e["dir"]
+		var z: float = node.position.z
+		var ahead := (z - z_from) * float(dir)
+		if ahead > -14.0 and ahead < dist:
+			var nz := z_from - float(dir) * rng.randf_range(30.0, 75.0)
+			nz = _traffic_free_z(float(e["x"]), dir, nz, i)
+			node.position.z = nz
+			e["cur"] = float(e["speed"]) * 0.65
+
+
+func _light_target(dir: int, z: float, half: float, cur: float, target: float) -> float:
+	var front := z + half * float(dir)
+	var best_s := -1
+	var best_z := 0.0
+	for s in SITES:
+		var zj := _site_z(s)
+		if dir < 0:
+			if zj < front - 1.0 and (best_s < 0 or zj > best_z):
+				best_s = s
+				best_z = zj
+		else:
+			if zj > front + 1.0 and (best_s < 0 or zj < best_z):
+				best_s = s
+				best_z = zj
+	if best_s < 0:
+		return target
+	var stop_z := best_z - float(dir) * 8.7
+	var gap := (stop_z - front) * float(dir)
+	if gap < 0.0 or gap > 60.0:
+		return target
+	var st := _light_state(best_s, t)
+	if st == 0:
+		return target
+	if st == 1 and gap <= 7.0 and cur > 6.0:
+		return target
+	if gap <= 0.7:
+		return 0.0
+	return minf(target, sqrt(2.0 * 3.4 * (gap - 0.5)))
+
+
+func _update_traffic(delta: float) -> void:
+	if bump_cd > 0.0:
+		bump_cd = maxf(0.0, bump_cd - delta)
+	if traffic.is_empty():
+		return
+	var fz := _traffic_focus_z()
+	var n := traffic.size()
+	var drive_on := (mode == "drive" or mode == "arrive") and vehicle != null
+	var vz := 0.0
+	var vx := 0.0
+	var vspd := 0.0
+	if vehicle != null:
+		vz = vehicle.position.z
+		vx = vehicle.position.x
+		vspd = absf(veh_speed)
+	for i in n:
+		var e: Dictionary = traffic[i]
+		var node: Node3D = e["node"]
+		var dir: int = e["dir"]
+		var x: float = e["x"]
+		var half: float = e["half"]
+		var z: float = node.position.z
+		# recycle kapag napagiwanan na o sobrang layo sa unahan
+		if z > fz + 80.0 or z < fz - 460.0:
+			var nz := fz - 150.0 - rng.randf_range(0.0, 180.0) - (35.0 if dir > 0 else 0.0)
+			if not drive_on and dir < 0:
+				# habang nagtatrabaho sa site, dumaraan ang mga sasakyan mula sa likod papuntang crossing
+				nz = fz + 55.0 + rng.randf_range(0.0, 130.0)
+			z = _traffic_free_z(x, dir, nz, i)
+			node.position.z = z
+			e["cur"] = float(e["speed"]) * rng.randf_range(0.7, 0.9)
+		var cur: float = e["cur"]
+		var target: float = e["speed"]
+		target = _light_target(dir, z, half, cur, target)
+		# sasakyang nasa unahan sa parehong lane
+		var lead_gap := INF
+		var lead_cur := 0.0
+		for j in n:
+			if j == i:
+				continue
+			var o: Dictionary = traffic[j]
+			if int(o["dir"]) != dir:
+				continue
+			if absf(float(o["x"]) - x) > 1.25:
+				continue
+			var oz: float = (o["node"] as Node3D).position.z
+			var gap: float = (z - oz) * float(-dir) - half - float(o["half"])
+			if gap > -2.0 and gap < lead_gap:
+				lead_gap = gap
+				lead_cur = float(o["cur"])
+		# multicab (nasa lane o naka-park sa bay) bilang hadlang
+		if vehicle != null and absf(vx - x) < 1.55:
+			var gap_m: float = (z - vz) * float(-dir) - half - 2.35
+			if gap_m > -2.0 and gap_m < lead_gap:
+				lead_gap = gap_m
+				lead_cur = vspd if drive_on else 0.0
+		if lead_gap < INF:
+			var safe: float = 5.0 + cur * 0.75
+			if lead_gap <= 1.2:
+				target = 0.0
+			elif lead_gap < safe + 8.0:
+				var ratio := clampf((lead_gap - 1.2) / (safe - 1.2), 0.0, 1.0)
+				target = minf(target, lead_cur * ratio + maxf(0.0, lead_gap - 3.0) * 1.2)
+		if target < cur:
+			cur = move_toward(cur, target, 15.0 * delta)
+		else:
+			cur = move_toward(cur, target, 7.0 * delta)
+		e["cur"] = cur
+		z += float(dir) * cur * delta
+		node.position.z = z
+		var wr: float = e["wheel_radius"]
+		e["spin"] = float(e["spin"]) - cur * delta / wr
+		var spin: float = e["spin"]
+		for w in e["wheels"]:
+			(w as Node3D).rotation.x = spin
+
+
+func _resolve_traffic_bump(_delta: float) -> bool:
+	# kapag nabangga ng multicab ang likod ng sasakyang kasabay sa lane
+	if vehicle == null or traffic.is_empty():
+		return false
+	var vz: float = vehicle.position.z
+	var vx: float = vehicle.position.x
+	for i in traffic.size():
+		var e: Dictionary = traffic[i]
+		if int(e["dir"]) != -1:
+			continue
+		var node: Node3D = e["node"]
+		var half: float = e["half"]
+		var tx: float = e["x"]
+		var tz: float = node.position.z
+		if absf(vx - tx) > 1.5:
+			continue
+		var rear := tz + half + 2.37
+		if vz < rear and vz > tz - 1.0:
+			vehicle.position.z = rear
+			var tc: float = e["cur"]
+			if veh_speed > tc + 1.0:
+				veh_speed = minf(veh_speed * 0.55, tc + 1.0)
+			var side := signf(vx - tx)
+			if side == 0.0:
+				side = -1.0
+			vehicle.position.x = clampf(vx + side * 0.35, ROAD_MIN_X, ROAD_MAX_X)
+			veh_roll = clampf(veh_roll + side * 0.06, -0.12, 0.12)
+			if bump_cd <= 0.0:
+				bump_cd = 1.2
+				_toast("Nabanggo! Ingat sa pagmamaneho.", 1.4)
+			return true
+	return false
+
+
+
+
 func _ready() -> void:
 	rng.seed = 20261230
 	_build_environment()
@@ -672,22 +1069,28 @@ func _ready() -> void:
 	add_child(world)
 	_build_ground()
 	_build_barracks()
-	_build_site_base()
+	_build_all_junctions()
 	_build_poles_and_houses()
 	_spawn_vehicle()
 	_spawn_player()
+	_spawn_traffic()
 	_build_ladders()
 	_build_hud()
 	_update_checklist()
+	_update_lights()
 	_set_hud_for("drive")
 	_snap_camera_drive()
 	_update_chunks()
-	_toast("I-drive ang multicab papuntang Brgy. Maharlika! 5 km ang layo.", 3.0)
+	_toast("I-drive ang multicab papuntang Brgy. Maharlika! 7 km ang layo at may subscriber sa bawat kilometro.", 3.4)
 
 # ------------------------------------------------------------------ chunks (scenery sa highway)
 func _update_chunks() -> void:
 	var focus_z := 0.0
 	if (mode == "drive" or mode == "arrive") and vehicle != null:
+		focus_z = vehicle.position.z
+	elif player != null and player.visible:
+		focus_z = player.position.z
+	elif vehicle != null:
 		focus_z = vehicle.position.z
 	var kc := int(floor(-focus_z / CHUNK_LEN))
 	for k in range(kc - 1, kc + 2):
@@ -729,86 +1132,131 @@ func _roadside_house(parent: Node, x: float, z: float, side: int, r: RandomNumbe
 		_label3d(parent, "SARI-SARI", Vector3(fx - side * 0.12, 2.66, z + d * 0.22), 56, 0.0045, Color(1.0, 0.9, 0.4), false, -side * PI * 0.5)
 
 
+func _chunk_road_lines(node: Node, za: float, zb: float) -> void:
+	# za > zb. Gilid na puting linya, double yellow center, at puting putol-putol na lane divider.
+	if za - zb < 1.0:
+		return
+	var len_z := za - zb
+	var cz := (za + zb) * 0.5
+	var line_c := Color(0.9, 0.9, 0.86)
+	var yellow := Color(0.96, 0.78, 0.16)
+	_box(node, Vector3(-6.95, 0.012, cz), Vector3(0.1, 0.02, len_z), line_c)
+	_box(node, Vector3(6.95, 0.012, cz), Vector3(0.1, 0.02, len_z), line_c)
+	_box(node, Vector3(-0.17, 0.012, cz), Vector3(0.12, 0.02, len_z), yellow)
+	_box(node, Vector3(0.17, 0.012, cz), Vector3(0.12, 0.02, len_z), yellow)
+	# dashed lane dividers (x = +-3.6): 3 m guhit tuwing 9 m, naka-align sa buong ruta
+	var dash_c := Color(0.94, 0.94, 0.88)
+	var n := int(floor((-za - 1.0) / 9.0))
+	if n < 0:
+		n = 0
+	var zd := -1.5 - 9.0 * float(n)
+	while zd - 3.0 > zb:
+		if zd <= za:
+			_box(node, Vector3(-3.6, 0.02, zd - 1.5), Vector3(0.13, 0.03, 3.0), dash_c)
+			_box(node, Vector3(3.6, 0.02, zd - 1.5), Vector3(0.13, 0.03, 3.0), dash_c)
+		zd -= 9.0
+
+
+func _chunk_side_content(node: Node, r: RandomNumberGenerator, side: int, za: float, zb: float) -> void:
+	var span := za - zb
+	if span < 14.0:
+		return
+	# mga poste ng ilaw
+	var lz := za - 14.0 - (0.0 if side < 0 else 22.0)
+	if lz > za - 6.0:
+		lz = za - 7.0
+	while lz > zb + 3.0:
+		_add_lamp(node, side * 8.1, lz, -side)
+		lz -= 46.0
+
+	# palayan / bukid sa likod
+	var field_cols := [Color(0.6, 0.68, 0.3), Color(0.72, 0.64, 0.35), Color(0.46, 0.6, 0.3), Color(0.66, 0.7, 0.36)]
+	for f in 2:
+		var fx: float = side * r.randf_range(42.0, 62.0)
+		var fd := clampf(r.randf_range(50.0, 84.0), 18.0, span - 12.0)
+		var fz := r.randf_range(zb + fd * 0.5 + 5.0, za - fd * 0.5 - 5.0)
+		var fw := r.randf_range(24.0, 36.0)
+		var fc: Color = field_cols[r.randi() % field_cols.size()]
+		_box(node, Vector3(fx, -0.055, fz), Vector3(fw, 0.06, fd), fc)
+
+	# mga puno
+	var nt := maxi(1, int(round(span / 12.5)))
+	for i in nt:
+		var tx: float = side * r.randf_range(9.2, 23.0)
+		var tz := r.randf_range(zb + 1.5, za - 1.5)
+		var sc := r.randf_range(0.85, 1.3)
+		var kind := 0 if r.randf() < 0.68 else 1
+		_add_tree(node, tx, tz, sc, kind)
+
+	# mga bahay sa tabi ng kalsada
+	if span >= 24.0:
+		var nh := 2 if span >= 70.0 else 1
+		for i in nh:
+			var hz := r.randf_range(zb + 6.5, za - 6.5)
+			if i == 1:
+				hz = clampf(hz - 40.0, zb + 5.0, za - 5.0)
+			var hx: float = side * r.randf_range(12.8, 16.5)
+			_roadside_house(node, hx, hz, side, r)
+
+	# bakod / pader sa gilid
+	if span >= 20.0:
+		var nf := 2 if span >= 70.0 else 1
+		for i in nf:
+			var fl := minf(r.randf_range(9.0, 18.0), span - 8.0)
+			var fz := clampf(r.randf_range(zb + 8.0, za - 8.0), zb + fl * 0.5 + 3.0, za - fl * 0.5 - 3.0)
+			if r.randf() < 0.5:
+				_box(node, Vector3(side * 8.2, 0.42, fz), Vector3(0.16, 0.85, fl), Color(0.78, 0.78, 0.76))
+			else:
+				for p in int(fl / 2.2):
+					_box(node, Vector3(side * 8.2, 0.55, fz - fl * 0.5 + p * 2.2 + 1.0), Vector3(0.14, 1.1, 0.14), Color(0.45, 0.33, 0.22))
+				_box(node, Vector3(side * 8.2, 0.8, fz), Vector3(0.08, 0.12, fl), Color(0.5, 0.37, 0.24))
+				_box(node, Vector3(side * 8.2, 0.45, fz), Vector3(0.08, 0.12, fl), Color(0.5, 0.37, 0.24))
+
+
 func _build_chunk(k: int) -> Node3D:
 	var node := Node3D.new()
 	node.name = "Chunk_%d" % k
 	world.add_child(node)
 	var r := RandomNumberGenerator.new()
 	r.seed = 7717 + k * 7919
+	if k % 10 == 0 or k % 10 == 9:
+		_build_junction_chunk(node, k, r)
+		return node
 	var z_hi := -k * CHUNK_LEN
 	var z_lo := -(k + 1) * CHUNK_LEN
-	var z_start := z_hi - 2.0
-	var z_end := maxf(z_lo + 2.0, CHUNK_CLEAR_Z)
-	if z_start <= z_end:
-		return node
-
-	# gitnang guhit ng kalsada
-	var dz := z_start
-	var dash_c := Color(0.94, 0.94, 0.88)
-	while dz > z_end:
-		_box(node, Vector3(0, 0.02, dz), Vector3(0.14, 0.03, 2.7), dash_c)
-		dz -= 8.0
-
-	# mga poste ng ilaw
+	var za := z_hi - 0.6
+	var zb := z_lo + 0.6
+	_chunk_road_lines(node, za, zb)
 	for side in [-1, 1]:
-		var lz := z_hi - 14.0 - (0.0 if side < 0 else 22.0)
-		while lz > z_end + 3.0:
-			_add_lamp(node, side * 4.15, lz, -side)
-			lz -= 46.0
+		_chunk_side_content(node, r, side, za, zb)
 
-	# palayan / bukid sa likod
-	var field_cols := [Color(0.6, 0.68, 0.3), Color(0.72, 0.64, 0.35), Color(0.46, 0.6, 0.3), Color(0.66, 0.7, 0.36)]
-	for side in [-1, 1]:
-		for f in 2:
-			var fx: float = side * r.randf_range(34.0, 58.0)
-			var fz := r.randf_range(z_end + 10.0, z_start - 10.0)
-			var fw := r.randf_range(24.0, 38.0)
-			var fd := r.randf_range(50.0, 84.0)
-			var fc: Color = field_cols[r.randi() % field_cols.size()]
-			_box(node, Vector3(fx, -0.055, fz), Vector3(fw, 0.06, fd), fc)
-
-	# mga puno
-	for side in [-1, 1]:
-		var count := 8
-		for i in count:
-			var tx: float = side * r.randf_range(6.8, 22.0)
-			var tz := r.randf_range(z_end + 2.0, z_start)
-			var sc := r.randf_range(0.85, 1.3)
-			var kind := 0 if r.randf() < 0.68 else 1
-			_add_tree(node, tx, tz, sc, kind)
-
-	# mga bahay sa tabi ng kalsada
-	for side in [-1, 1]:
-		for i in 2:
-			var hz := r.randf_range(z_end + 6.0, z_start - 6.0)
-			if i == 1:
-				hz = clampf(hz - 40.0, z_end + 4.0, z_start - 4.0)
-			var hx: float = side * r.randf_range(10.8, 14.5)
-			_roadside_house(node, hx, hz, side, r)
-
-	# bakod / pader sa gilid
-	for side in [-1, 1]:
-		for i in 2:
-			var fz := r.randf_range(z_end + 8.0, z_start - 8.0)
-			var fl := r.randf_range(9.0, 18.0)
-			if r.randf() < 0.5:
-				_box(node, Vector3(side * 5.3, 0.42, fz), Vector3(0.16, 0.85, fl), Color(0.78, 0.78, 0.76))
-			else:
-				for p in int(fl / 2.2):
-					_box(node, Vector3(side * 5.3, 0.55, fz - fl * 0.5 + p * 2.2 + 1.0), Vector3(0.14, 1.1, 0.14), Color(0.45, 0.33, 0.22))
-				_box(node, Vector3(side * 5.3, 0.8, fz), Vector3(0.08, 0.12, fl), Color(0.5, 0.37, 0.24))
-				_box(node, Vector3(side * 5.3, 0.45, fz), Vector3(0.08, 0.12, fl), Color(0.5, 0.37, 0.24))
-
-	# kilometer markers tuwing 500 m
-	if k >= 5 and k <= 45 and k % 5 == 0:
+	# kilometro markers tuwing 500 m (0.5, 1.5, 2.5 ... km); ang buong km ay nasa junction
+	if k % 5 == 0 and k >= 5 and k <= 65:
 		var km := float(-z_hi) / 1000.0
-		var txt := ("%d km" % int(round(km))) if absf(km - round(km)) < 0.01 else ("%.1f km" % km)
+		var txt := "%.1f km" % km
 		var mz := z_hi - 0.9
-		_box(node, Vector3(4.65, 0.8, mz), Vector3(0.22, 1.6, 0.22), Color(0.95, 0.95, 0.92))
-		_box(node, Vector3(4.65, 0.35, mz), Vector3(0.26, 0.35, 0.26), Color(0.2, 0.55, 0.3))
-		_box(node, Vector3(4.65, 1.72, mz + 0.1), Vector3(1.05, 0.62, 0.08), Color(0.16, 0.5, 0.3))
-		_label3d(node, txt, Vector3(4.65, 1.72, mz + 0.16), 64, 0.0058, Color(1.0, 0.96, 0.8), false)
+		_box(node, Vector3(8.3, 0.8, mz), Vector3(0.22, 1.6, 0.22), Color(0.95, 0.95, 0.92))
+		_box(node, Vector3(8.3, 0.35, mz), Vector3(0.26, 0.35, 0.26), Color(0.2, 0.55, 0.3))
+		_box(node, Vector3(8.3, 1.72, mz + 0.1), Vector3(1.05, 0.62, 0.08), Color(0.16, 0.3, 0.56))
+		_label3d(node, txt, Vector3(8.3, 1.72, mz + 0.16), 64, 0.0058, Color(1.0, 0.96, 0.8), false)
 	return node
+
+
+func _build_junction_chunk(node: Node, k: int, r: RandomNumberGenerator) -> void:
+	# chunk na katabi ng junction/crossing at subscriber site ng Km m
+	var m := (k + 1) / 10
+	var zk := -SITE_EVERY * float(m)
+	if k % 10 == 9:
+		# approach chunk: z mula zk hanggang zk+100. Site/bay ang nasa kanan (zk+8 .. zk+52).
+		_chunk_road_lines(node, zk + 98.6, zk + 9.6)
+		_chunk_side_content(node, r, -1, zk + 98.6, zk + 9.6)
+		_chunk_side_content(node, r, 1, zk + 98.6, zk + 56.5)
+	else:
+		# chunk pagkatapos ng crossing: z mula zk hanggang zk-100
+		_chunk_road_lines(node, zk - 9.6, zk - 98.6)
+		_chunk_side_content(node, r, -1, zk - 9.6, zk - 98.6)
+		_chunk_side_content(node, r, 1, zk - 9.6, zk - 98.6)
+
 
 # ------------------------------------------------------------------ HUD
 func _panel_box(alpha: float = 0.52) -> PanelContainer:
@@ -858,7 +1306,7 @@ func _build_hud() -> void:
 	gvb.alignment = BoxContainer.ALIGNMENT_CENTER
 	gvb.add_theme_constant_override("separation", 4)
 	gauge_panel.add_child(gvb)
-	dist_label = _lbl("5.00 km", 40, Color(1, 0.88, 0.4))
+	dist_label = _lbl("1.00 km", 40, Color(1, 0.88, 0.4))
 	dist_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	gvb.add_child(dist_label)
 	speed_label = _lbl("0 km/h", 26, Color.WHITE)
@@ -873,9 +1321,9 @@ func _build_hud() -> void:
 	bar_fill.position = Vector2(0, 0)
 	bar_fill.size = Vector2(0, 16)
 	bar_bg.add_child(bar_fill)
-	var g_hint := _lbl("W/↑ gas • S/↓ preno • A D / ← → manibela", 15, Color(0.75, 0.85, 0.95))
-	g_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	gvb.add_child(g_hint)
+	gauge_hint = _lbl("Km 1/7  •  W/↑ gas  S/↓ preno", 15, Color(0.75, 0.85, 0.95))
+	gauge_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	gvb.add_child(gauge_hint)
 
 	# ---- MENU button (top-right)
 	var menu_btn := Button.new()
@@ -975,11 +1423,14 @@ func _set_hud_for(ph: String) -> void:
 	check_label.visible = not driving
 	turbo_btn.visible = ph == "drive"
 	if driving:
-		phase_label.text = "Mula sa: Fiber Ops Barracks"
-		drive_info.text = "Layo: 5.00 km papuntang Brgy. Maharlika\nSHIFT o TURBO = bibilis ang takbo"
-		hint_label.text = "Sundan ang kalsada. Pagdating sa site, kunin ang ladder sa bubong ng multicab."
+		var km := clampi(next_site + 1, 1, SITES)
+		phase_label.text = "Fiber Ops Barracks  ->  Km %d" % km
+		var left_km := maxf(0.0, (vehicle.position.z - _site_z(next_site)) / 1000.0)
+		drive_info.text = "Susunod na hintuan: Km %d (%.2f km pa)\nSHIFT o TURBO = bibilis ang takbo" % [km, left_km]
+		hint_label.text = "Sundan ang kalsada. May stop light at mga sasakyan sa daan - mag-ingat sa pag-overtake!"
+		gauge_hint.text = "Km %d/%d  •  W/↑ gas  S/↓ preno" % [km, SITES]
 	else:
-		phase_label.text = "Lokasyon: Brgy. Maharlika Subdivision"
+		phase_label.text = "Lokasyon: Km %d, Brgy. Maharlika" % (cur_site + 1)
 	_update_checklist()
 
 
@@ -987,10 +1438,15 @@ func _update_checklist() -> void:
 	if check_label == null:
 		return
 	var lines: Array = []
-	for i in poles.size():
-		var pf := "[X]" if poles[i]["installed"] else "[ ]"
-		var hf := "[X]" if houses[i]["installed"] else "[ ]"
-		lines.append("%s Poste %d fiber  |  %s Bahay %d internet" % [pf, i + 1, hf, i + 1])
+	var base := cur_site * UNITS_PER_SITE
+	if poles.size() >= base + UNITS_PER_SITE:
+		for u in UNITS_PER_SITE:
+			var i := base + u
+			var pf := "[X]" if poles[i]["installed"] else "[ ]"
+			var hf := "[X]" if houses[i]["installed"] else "[ ]"
+			var code := _unit_code(i)
+			lines.append("%s Poste %s fiber  |  %s Bahay %s internet" % [pf, code, hf, code])
+		lines.append("Naka-online: %d / %d subscriber" % [houses_done, houses.size()])
 	check_label.text = "\n".join(lines)
 
 
@@ -1032,6 +1488,8 @@ func _move_input() -> Vector2:
 
 func _process(delta: float) -> void:
 	t += delta
+	_update_lights()
+	_update_traffic(delta)
 	var look: Vector2 = touch.consume_look()
 	var zoom: float = touch.consume_zoom()
 	if mode == "drive" or mode == "arrive" or mode == "fade":
@@ -1151,13 +1609,13 @@ func _update_drive(delta: float) -> void:
 
 	var fwd := Vector3(-sin(veh_yaw), 0.0, -cos(veh_yaw))
 	vehicle.position += fwd * veh_speed * delta
-	if absf(vehicle.position.x) > ROAD_LIMIT_X:
-		vehicle.position.x = clampf(vehicle.position.x, -ROAD_LIMIT_X, ROAD_LIMIT_X)
+	if vehicle.position.x < ROAD_MIN_X or vehicle.position.x > ROAD_MAX_X:
+		vehicle.position.x = clampf(vehicle.position.x, ROAD_MIN_X, ROAD_MAX_X)
 		veh_speed = move_toward(veh_speed, 0.0, (6.0 + absf(veh_speed) * 0.5) * delta)
 		veh_yaw = lerp_angle(veh_yaw, 0.0, clampf(delta * 2.5, 0.0, 1.0))
-	if mode == "arrive" and vehicle.position.z < -5026.0:
-		vehicle.position.z = -5026.0
-		veh_speed = 0.0
+	# nabangga ang sasakyan sa unahan?
+	if mode == "drive" and _resolve_traffic_bump(delta):
+		pass
 	vehicle.position.y = 0.0
 	vehicle.rotation = Vector3(0.0, veh_yaw, 0.0)
 
@@ -1170,21 +1628,23 @@ func _update_drive(delta: float) -> void:
 
 	_update_chunks()
 
-	var remaining := clampf(vehicle.position.z - DEST_Z, 0.0, ROUTE_M)
+	# gauge: layo papuntang susunod na site + progress sa buong 1 km na stage
+	var remaining := clampf(vehicle.position.z - _site_z(next_site), 0.0, SITE_EVERY)
 	dist_label.text = "%.2f km na lang" % (remaining / 1000.0)
 	speed_label.text = "%d km/h%s" % [int(round(absf(veh_speed) * 3.6)), "   TURBO!" if boosting else ""]
-	bar_fill.size = Vector2(260.0 * (1.0 - remaining / ROUTE_M), 16.0)
+	bar_fill.size = Vector2(260.0 * (1.0 - remaining / SITE_EVERY), 16.0)
 
 	if mode == "drive":
-		var km_done := int(floor((ROUTE_M - remaining) / 1000.0))
-		if km_done > km_milestone and km_done < 5:
-			km_milestone = km_done
-			_toast("%d km na! %d km pa papuntang Brgy. Maharlika." % [km_done, 5 - km_done], 2.0)
-		if vehicle.position.z <= DEST_Z:
+		if km_milestone == 0 and remaining <= 500.0:
+			km_milestone = 1
+			_toast("500 m na lang papuntang Km %d site." % (next_site + 1), 1.8)
+		if vehicle.position.z <= _site_trigger_z(next_site):
 			mode = "arrive"
+			cur_site = next_site
 			boosting = false
 			turbo_btn.visible = false
-			_toast("Narating mo ang Brgy. Maharlika Subdivision!", 2.2)
+			_toast("Narating mo ang Km %d site! Pumarada ang multicab..." % (next_site + 1), 2.0)
+			_update_checklist()
 			_set_hud_for("arrive")
 	elif mode == "arrive":
 		if absf(veh_speed) < 0.4:
@@ -1207,8 +1667,19 @@ func _begin_arrive_fade() -> void:
 	tw.tween_callback(_finish_arrive_fade)
 
 
+func _return_ladder_to_roof() -> void:
+	if ladder_state == "pole" and ladder_mounted >= 0:
+		(poles[ladder_mounted]["ladder"] as Node3D).visible = false
+	ladder_mounted = -1
+	ladder_state = "roof"
+	carry_ladder.visible = false
+	vehicle.set_roof_ladder_visible(true)
+
+
 func _do_arrive_setup() -> void:
-	vehicle.position = PARK_POS
+	cur_site = next_site
+	var s := cur_site
+	vehicle.position = _site_park_pos(s)
 	vehicle.rotation = Vector3.ZERO
 	veh_yaw = 0.0
 	veh_speed = 0.0
@@ -1216,12 +1687,17 @@ func _do_arrive_setup() -> void:
 	wheel_spin = 0.0
 	for w in vehicle.wheels:
 		w.rotation.x = 0.0
-	player.position = PLAYER_START
+	_return_ladder_to_roof()
+	climb = "none"
+	climb_pole = -1
+	task = ""
+	player.position = _site_player_start(s)
 	player.velocity = Vector3.ZERO
 	player.wish_dir = Vector3.ZERO
 	player.model.rotation.y = 0.0
+	player.visible = true
 	player.set_physics_process(true)
-	_free_all_chunks()
+	_update_chunks()
 	yaw = 0.0
 	pitch = -0.42
 	cam_dist = 6.8
@@ -1230,13 +1706,74 @@ func _do_arrive_setup() -> void:
 	pitch_node.rotation.x = pitch
 	cam.position.z = cam_dist
 	cam.fov = 70.0
+	_update_checklist()
 	_set_hud_for("work")
 
 
 func _finish_arrive_fade() -> void:
 	fade_rect.visible = false
 	mode = "work"
-	_toast("Narating mo ang Brgy. Maharlika! Kunin ang ladder sa bubong ng multicab at mag-install ng fiber.", 3.4)
+	_update_checklist()
+	_update_action()
+	_refresh_action_ui()
+	_toast("Km %d site: may 2 subscriber dito. Kunin ang ladder sa bubong ng multicab, ikasa sa poste, at mag-install ng fiber." % (cur_site + 1), 3.8)
+
+
+func _begin_depart_fade() -> void:
+	if mode != "work" or mode == "fade":
+		return
+	mode = "fade"
+	action_btn.visible = false
+	action_prompt.text = ""
+	touch.arrow_visible = false
+	touch.queue_redraw()
+	fade_rect.visible = true
+	fade_rect.modulate.a = 0.0
+	var tw := create_tween()
+	tw.tween_property(fade_rect, "modulate:a", 1.0, 0.3)
+	tw.tween_callback(_do_depart_setup)
+	tw.tween_interval(0.25)
+	tw.tween_property(fade_rect, "modulate:a", 0.0, 0.45)
+	tw.tween_callback(_finish_depart_fade)
+
+
+func _do_depart_setup() -> void:
+	var zk := _site_z(cur_site)
+	_return_ladder_to_roof()
+	climb = "none"
+	climb_pole = -1
+	task = ""
+	# multicab sa inner lane, papasok na sa kalsada papunta sa susunod na site
+	vehicle.position = Vector3(LANE_FAST, 0.0, zk + DEPART_DZ)
+	vehicle.rotation = Vector3.ZERO
+	veh_yaw = 0.0
+	veh_speed = 6.0
+	veh_roll = 0.0
+	player.position = _site_player_start(cur_site)
+	player.velocity = Vector3.ZERO
+	player.wish_dir = Vector3.ZERO
+	player.visible = false
+	player.set_physics_process(false)
+	next_site = cur_site + 1
+	km_milestone = 0
+	_free_all_chunks()
+	cam_yaw_offset = 0.0
+	pitch = -0.42
+	cam_dist = 8.5
+	_snap_camera_drive()
+	_clear_traffic_ahead(vehicle.position.z, 42.0)
+	_update_chunks()
+	_update_checklist()
+	_set_hud_for("drive")
+
+
+func _finish_depart_fade() -> void:
+	fade_rect.visible = false
+	mode = "drive"
+	_update_chunks()
+	_update_action()
+	_refresh_action_ui()
+	_toast("Susunod: Km %d site! May stop light sa unahan - mag-ingat sa mga sasakyan." % (next_site + 1), 2.8)
 
 # ------------------------------------------------------------------ work phase
 func _pole_base(pi: int) -> Vector3:
@@ -1257,7 +1794,7 @@ func _ladder_point(pi: int, f: float) -> Vector3:
 func _update_work(delta: float) -> void:
 	mission_time += delta
 	if player.position.y < -4.0 and climb == "none" and task == "":
-		player.position = PLAYER_START
+		player.position = _site_player_start(cur_site)
 		player.velocity = Vector3.ZERO
 	var busy_climb := climb == "up" or climb == "down"
 	var can_walk := mode == "work" and not finished and climb == "none" and task == ""
@@ -1273,6 +1810,7 @@ func _update_work(delta: float) -> void:
 		_advance_climb(delta)
 	elif task != "":
 		_advance_task(delta)
+	_update_chunks()
 	_update_action()
 	_refresh_action_ui()
 	_update_guide_arrow()
@@ -1292,7 +1830,7 @@ func _advance_climb(delta: float) -> void:
 			climb = "top"
 			player.position = _ladder_point(climb_pole, 1.0)
 			player._swing(0.3)
-			_toast("Nasa tuktok ka na ng Poste %d! Ikabit ang fiber." % (climb_pole + 1), 2.2)
+			_toast("Nasa tuktok ka na ng Poste %s! Ikabit ang fiber." % _unit_code(climb_pole), 2.2)
 	else:
 		player.position = _ladder_point(climb_pole, 1.0 - e)
 		player._swing(sin(t * 11.0) * 0.5)
@@ -1327,11 +1865,11 @@ func _finish_fiber(pi: int) -> void:
 	poles_done += 1
 	_set_led(p["led"], true)
 	var lbl: Label3D = p["label"]
-	lbl.text = "POSTE %d  OK" % (pi + 1)
+	lbl.text = "POSTE %s  OK" % _unit_code(pi)
 	lbl.modulate = Color(0.55, 1.0, 0.6)
 	_make_site_cable(pi)
 	_update_checklist()
-	_toast("Nakabit na ang fiber sa Poste %d! Bumaba ka na at kunin ang ladder." % (pi + 1), 2.6)
+	_toast("Nakabit na ang fiber sa Poste %s! Bumaba ka na at kunin ang ladder." % _unit_code(pi), 2.6)
 
 
 func _make_site_cable(pi: int) -> void:
@@ -1358,12 +1896,15 @@ func _finish_house(hi: int) -> void:
 	houses_done += 1
 	_set_led(h["led"], true)
 	var l: Label3D = h["label"]
-	l.text = "BAHAY %d\nFIBER ONLINE!" % (hi + 1)
+	l.text = "BAHAY %s\nFIBER ONLINE!" % _unit_code(hi)
 	l.modulate = Color(0.5, 1.0, 0.55)
 	_update_checklist()
-	_toast("May fiber internet na ang Bahay %d!" % (hi + 1), 2.4)
 	if houses_done >= houses.size():
 		_finish()
+	elif _site_done(cur_site):
+		_toast("Online na ang Bahay %s! Tapos na ang Km %d - bumalik sa multicab at mag-drive papuntang Km %d." % [_unit_code(hi), cur_site + 1, cur_site + 2], 4.2)
+	else:
+		_toast("May fiber internet na ang Bahay %s!" % _unit_code(hi), 2.4)
 
 
 func _update_action() -> void:
@@ -1385,13 +1926,20 @@ func _update_action() -> void:
 		return
 	var ppos := Vector2(player.position.x, player.position.z)
 	var best := INF
-	if ladder_mounted == -1 and ladder_state == "roof":
-		var d := Vector2(vehicle.position.x - ppos.x, vehicle.position.z - ppos.y).length()
-		if d <= CAR_LADDER_DIST and d < best:
-			best = d
-			action_id = "ladder_from_car"
-			action_text = "KUNIN ANG LADDER"
-	for i in poles.size():
+	var base_i := cur_site * UNITS_PER_SITE
+	var dcar := Vector2(vehicle.position.x - ppos.x, vehicle.position.z - ppos.y).length()
+	if _site_done(cur_site):
+		# tapos na ang site: sumakay sa multicab papuntang susunod na kilometro
+		if dcar <= CAR_LADDER_DIST and dcar < best:
+			best = dcar
+			action_id = "drive_on"
+			action_text = "SUMALANGSAKAY"
+	elif ladder_mounted == -1 and ladder_state == "roof" and dcar <= CAR_LADDER_DIST and dcar < best:
+		best = dcar
+		action_id = "ladder_from_car"
+		action_text = "KUNIN ANG LADDER"
+	for u in UNITS_PER_SITE:
+		var i := base_i + u
 		var p: Dictionary = poles[i]
 		var base := _pole_base(i)
 		var d := Vector2(base.x - ppos.x, base.z - ppos.y).length()
@@ -1415,7 +1963,8 @@ func _update_action() -> void:
 			action_id = "mount_ladder"
 			action_pole = i
 			action_text = "IKASA ANG LADDER"
-	for i in houses.size():
+	for u in UNITS_PER_SITE:
+		var i := base_i + u
 		var h: Dictionary = houses[i]
 		if h["installed"]:
 			continue
@@ -1451,11 +2000,13 @@ func _refresh_action_ui() -> void:
 			var h: Dictionary = houses[action_house]
 			var hpi: int = int(h["pole"])
 			if not poles[hpi]["installed"]:
-				extra = "  (kailangan muna ng fiber sa Poste %d)" % (hpi + 1)
+				extra = "  (kailangan muna ng fiber sa Poste %s)" % _unit_code(hpi)
 		elif action_id == "mount_ladder":
-			extra = " sa Poste %d" % (action_pole + 1)
+			extra = " sa Poste %s" % _unit_code(action_pole)
 		elif action_id == "climb_up":
-			extra = " %d" % (action_pole + 1)
+			extra = " %s" % _unit_code(action_pole)
+		elif action_id == "drive_on":
+			extra = "  (papuntang Km %d)" % (cur_site + 2)
 		action_prompt.text = "Pindutin ang %s (o E)%s" % [action_text, extra]
 	else:
 		action_prompt.text = ""
@@ -1482,7 +2033,7 @@ func _on_action_pressed() -> void:
 			ladder_state = "pole"
 			carry_ladder.visible = false
 			(poles[pi]["ladder"] as Node3D).visible = true
-			_toast("Nakasa na ang ladder sa Poste %d! Umakyat ka na." % (pi + 1), 2.2)
+			_toast("Nakasa na ang ladder sa Poste %s! Umakyat ka na." % _unit_code(pi), 2.2)
 		"climb_up":
 			climb = "up"
 			climb_t = 0.0
@@ -1508,13 +2059,19 @@ func _on_action_pressed() -> void:
 			var h: Dictionary = houses[hi]
 			var hpi: int = int(h["pole"])
 			if not poles[hpi]["installed"]:
-				_toast("Wala pang fiber sa Poste %d! Umakyat muna at magkabit ng fiber." % (hpi + 1), 2.6)
+				_toast("Wala pang fiber sa Poste %s! Umakyat muna at magkabit ng fiber." % _unit_code(hpi), 2.6)
 				return
 			task = "house"
 			task_t = 0.0
 			task_pole = -1
 			task_house = hi
 			player.wish_dir = Vector3.ZERO
+		"drive_on":
+			if cur_site >= SITES - 1:
+				_finish()
+				return
+			_begin_depart_fade()
+			return
 	action_id = ""
 	_update_action()
 	_refresh_action_ui()
@@ -1544,12 +2101,16 @@ func _update_guide_arrow() -> void:
 func _guide_target():
 	if climb == "up" or climb == "top" or climb == "down":
 		return poles[climb_pole]["pos"]
+	var base_i := cur_site * UNITS_PER_SITE
+	if _site_done(cur_site):
+		return vehicle.position
 	if ladder_mounted == -1 and ladder_state == "roof":
 		return vehicle.position
 	if ladder_mounted == -1:
 		var best = null
 		var bd := INF
-		for i in poles.size():
+		for u in UNITS_PER_SITE:
+			var i := base_i + u
 			if poles[i]["installed"]:
 				continue
 			var b := _pole_base(i)
@@ -1570,7 +2131,8 @@ func _guide_target():
 		return base
 	var bh = null
 	var bd2 := INF
-	for i in houses.size():
+	for u in UNITS_PER_SITE:
+		var i := base_i + u
 		var h: Dictionary = houses[i]
 		if h["installed"] or not poles[h["pole"]]["installed"]:
 			continue
@@ -1591,20 +2153,26 @@ func _guide_hint() -> String:
 		return "Ikabit ang fiber cable sa terminal box sa tuktok ng poste."
 	if climb == "up" or climb == "down":
 		return "Maghintay lang..."
+	if _site_done(cur_site):
+		if cur_site >= SITES - 1:
+			return "Kumpleto na ang lahat!"
+		return "Bumalik sa multicab at pindutin ang SUMALANGSAKAY para mag-drive papuntang Km %d." % (cur_site + 2)
 	if ladder_state == "roof" and ladder_mounted == -1:
 		return "Lumapit sa multicab at kunin ang ladder sa bubong nito."
 	if ladder_mounted == -1:
-		return "Ikasa ang ladder sa isang poste na wala pang fiber."
+		return "Ikasa ang ladder sa isa sa mga poste ng site na ito."
 	var pi: int = ladder_mounted
 	if not poles[pi]["installed"]:
-		return "Umakyat sa Poste %d at ikabit ang fiber cable." % (pi + 1)
+		return "Umakyat sa Poste %s at ikabit ang fiber cable." % _unit_code(pi)
 	if houses[pi]["installed"]:
-		if houses_done >= houses.size():
-			return "Kumpleto na ang lahat!"
-		return "Kunin ang ladder sa Poste %d at dalhin sa susunod na poste." % (pi + 1)
-	if poles_done >= poles.size():
-		return "Ikabit ang internet sa Bahay %d." % (pi + 1)
-	return "Bumaba, kunin ang ladder, o ikabit ang internet sa Bahay %d." % (pi + 1)
+		return "Kunin ang ladder sa Poste %s at dalhin sa ibang poste." % _unit_code(pi)
+	var site_poles_done := true
+	for u in UNITS_PER_SITE:
+		if not poles[cur_site * UNITS_PER_SITE + u]["installed"]:
+			site_poles_done = false
+	if site_poles_done:
+		return "Ikabit ang internet sa Bahay %s." % _unit_code(pi)
+	return "Bumaba, kunin ang ladder, o ikabit ang internet sa Bahay %s." % _unit_code(pi)
 
 
 func _finish() -> void:
@@ -1637,7 +2205,7 @@ func _finish() -> void:
 	var title := _lbl("MISSION COMPLETE!", 56, Color(1, 0.85, 0.3))
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(title)
-	var msg := _lbl("Nakabitan ni Gabriel ng fiber internet ang 4 na bahay!\n5 km ang binyahe mula sa Fiber Ops Barracks.\nKabuuang oras: %d:%02d" % [secs / 60, secs % 60], 26)
+	var msg := _lbl("Nakabitan ni Gabriel ng fiber internet ang %d subscriber sa Brgy. Maharlika!\n%d km ang binyahe mula sa Fiber Ops Barracks, may %d site na nalagpasan.\nKabuuang oras: %d:%02d" % [houses.size(), SITES, SITES, secs / 60, secs % 60], 26)
 	msg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(msg)
 	var rb := _big_button("Mag-drive Muli", Color(1.0, 0.82, 0.32), Color(0.1, 0.08, 0.03))

@@ -7,7 +7,8 @@ PAANO BUKSAN SA PC
 3. Pindutin ang F5 para i-play.
    PC controls: WASD = lakad, arrow keys = ikot ng camera, E = kausapin.
    Sa Fiber Mission: W/Up = gas, S/Down = preno/atras, A D / Left Right = manibela,
-   SHIFT = turbo, E = aksyon (kunin ang ladder, umakyat, mag-install).
+   SHIFT = turbo, E = aksyon (kunin ang ladder, umakyat, mag-install,
+   sumakay sa multicab).
 
 PAANO I-EXPORT SA ANDROID (APK)
 1. Mag-install ng JDK 17 at Android Studio (para sa Android SDK).
@@ -21,14 +22,22 @@ PAANO PALITAN ANG LEVELS / GAMIT
 - scripts/level_data.gd  -> pangalan ng level, laki ng kwarto, listahan ng gamit.
   Magdagdag lang ng bagong { ... } block para sa bagong level.
 
-FIBER INSTALL MISSION (5 km Multicab Mission)
-- Piliin sa main menu ang "FIBER INSTALL - 5 km Multicab Mission".
+FIBER INSTALL MISSION (7 km Multicab Mission)
+- Piliin sa main menu ang "FIBER INSTALL - 7 km Multicab Mission".
 - Phase 1 (Drive): si Gabriel ay nagmamaneho ng multicab na may ladder sa bubong
-  mula sa Fiber Ops Barracks papuntang Brgy. Maharlika Subdivision - 5 km ang layo.
+  mula sa Fiber Ops Barracks papuntang Brgy. Maharlika - 7 km ang layo.
   W/Up = gas, S/Down = preno/atras, A D / Left Right = manibela,
-  SHIFT (o TURBO button) = bumibilis. May gauge sa kanang taas: layo, bilis, at progress.
-- Pagdating sa 5 km, awtomatikong mag-preno at mag-fade papunta sa subdivision.
-- Phase 2 (Work): kumpletuhin ang 4 na poste at 4 na bahay:
+  SHIFT (o TURBO button) = bumibilis. May gauge sa kanang taas: layo sa susunod
+  na hintuan, bilis, at progress.
+- Apat na lane ang highway (dalawang lane bawat direksyon). May mga sasakyang
+  dumadaan: tricycle, jeepney, bus, van/FX at kotse. Nagmemenor at humihinto
+  sila sa pula/berdeng stop light at sa mga sasakyang nasa unahan nila.
+  Ingat sa pag-overtake - kapag nabanggo ang sasakyan sa unahan, babagal ka.
+- Bawat kilometro (Km 1..7) may crossing na may traffic light, crosswalk,
+  stop line, at KM marker sign. Sa Km 7 may welcome arch ng Brgy. Maharlika.
+- Pagdating sa trigger ng bawat kilometro, awtomatikong mag-preno at mag-fade
+  papunta sa parking bay ng site. May 2 subscriber (A at B) sa bawat site.
+- Phase 2 (Work), bawat site:
   1. Lumapit sa multicab, pindutin ang KUNIN ANG LADDER (o E) para makuha sa bubong.
   2. Dalhin ang ladder sa poste at pindutin ang IKASA ANG LADDER.
   3. Pindutin ang UMAKYAT SA POSTE, umakyat hanggang tuktok.
@@ -36,9 +45,16 @@ FIBER INSTALL MISSION (5 km Multicab Mission)
   5. Pindutin ang BUMABA, tapos KUNIN ANG LADDER para magamit sa susunod na poste.
   6. Pumunta sa katapat na bahay at pindutin ang IKABIT ANG INTERNET (1.4s) -> FIBER ONLINE!
   (Kailangan may fiber muna ang poste ng bahay bago ito ma-install.)
-- May gabay na dilaw na arrow papunta sa susunod na gagawin, at checklist sa kaliwang taas.
-- Pagkatapos ng 4 na bahay: MISSION COMPLETE! Pwede pang "Mag-drive Muli" o bumalik sa Menu.
-- Scripts: scripts/multicab.gd (multicab + ladder sa bubong), scripts/fiber_mission.gd (buong mission).
+  7. Kapag online na ang 2 bahay ng site, lumapit sa multicab at pindutin ang
+     SUMALANGSAKAY SA MULTICAB (o E) para mag-drive papuntang susunod na kilometro.
+     Kusang babalik ang ladder sa bubong ng multicab.
+- May gabay na dilaw na arrow papunta sa susunod na gagawin, at checklist sa kaliwang
+  taas para sa 2 subscriber ng kasalukuyang site (may total / 14 subscriber).
+- Pagkatapos ng 14 na subscriber (Km 7): MISSION COMPLETE! Pwede pang
+  "Mag-drive Muli" o bumalik sa Menu.
+- Scripts: scripts/multicab.gd (multicab + ladder sa bubong),
+  scripts/filipino_vehicles.gd (tricycle, jeepney, bus, van, kotse),
+  scripts/fiber_mission.gd (buong mission, kalsada, junction, traffic lights, traffic).
 
 MGA TAO SA OPISINA (NPC)
 - Sa OPISINA lang ang 5 staff: Ynah, Olay, Kathy, Noli, at Boss Miguel.
@@ -67,4 +83,5 @@ FILES
 - scripts/touch_controls.gd     : joystick, camera look, arrow
 - scripts/level_data.gd         : mga level
 - scripts/multicab.gd           : multicab na may ladder sa bubong
-- scripts/fiber_mission.gd       : Fiber Install Mission (5 km drive + pag-install)
+- scripts/filipino_vehicles.gd   : tricycle, jeepney, bus, van at kotse para sa traffic
+- scripts/fiber_mission.gd       : Fiber Install Mission (7 km drive, crossing, stop light, traffic, 14 subscriber)

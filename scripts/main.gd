@@ -100,7 +100,7 @@ func show_menu() -> void:
 		box.add_child(b)
 
 	box.add_child(_label("-  SPECIAL MISSION  -", 20, Color(0.6, 0.85, 1.0)))
-	var fb := _button("FIBER INSTALL  -  5 km Multicab Mission", Vector2(620, 74))
+	var fb := _button("FIBER INSTALL  -  7 km Multicab Mission", Vector2(620, 74))
 	fb.add_theme_color_override("font_color", Color(1.0, 0.85, 0.35))
 	fb.pressed.connect(start_fiber_mission)
 	box.add_child(fb)
@@ -116,7 +116,7 @@ func show_menu() -> void:
 	quit.pressed.connect(func(): get_tree().quit())
 	row.add_child(quit)
 
-	box.add_child(_label("Controls: kaliwang daliri = lakad, kanang daliri = ikot ng camera, pinch (2 daliri sa kanan) = zoom\n(PC: WASD = lakad, arrow keys = camera, E = kausapin ang tao / gumamit)\nFiber Mission: W/↑ = gas, S/↓ = preno, A D / ← → = manibela, SHIFT = turbo, E = aksyon", 18, Color(0.6, 0.7, 0.85)))
+	box.add_child(_label("Controls: kaliwang daliri = lakad, kanang daliri = ikot ng camera, pinch (2 daliri sa kanan) = zoom\n(PC: WASD = lakad, arrow keys = camera, E = kausapin ang tao / gumamit)\nFiber Mission: W/↑ = gas, S/↓ = preno, A D / ← → = manibela, SHIFT = turbo, E = aksyon (may stop light, tricycle, jeep, bus at kotse sa kalsada)", 18, Color(0.6, 0.7, 0.85)))
 
 
 func _on_reset() -> void:
